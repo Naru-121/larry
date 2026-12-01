@@ -107,5 +107,5 @@ export const AiMarkdown: React.FC<Props> = ({ content, onCite }) => {
   flushList();
   flushParagraph();
 
-  return <div className="answer text-xs leading-relaxed text-text/90">{blocks}</div>;
+  return <div className="answer text-text/90">{blocks}</div>;
 };

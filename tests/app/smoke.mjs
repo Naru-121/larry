@@ -182,6 +182,13 @@ try {
     assert.equal(aiRequests[0]?.auth, 'Bearer test-key-123');
     assert.equal(aiRequests[0]?.url, '/v1beta/openai/chat/completions');
     assert.ok(/epistemology/i.test(aiRequests[0].body.messages.at(-1).content), 'document context missing');
+    // the answer text follows the AI panel text setting (it used to be fixed at 12px)
+    const sizes = await page.evaluate(() => ({
+      answer: parseFloat(getComputedStyle(document.querySelector('[data-testid="chat-log"] .answer p, [data-testid="chat-log"] .answer')).fontSize),
+      setting: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--chat-font')),
+      question: parseFloat(getComputedStyle(document.querySelector('[data-testid="chat-user"]')).fontSize),
+    }));
+    assert.ok(sizes.answer === sizes.question && Math.abs(sizes.answer - sizes.setting) < 0.6, `answer ${sizes.answer}px, question ${sizes.question}px, setting ${sizes.setting}px`);
     await page.locator('[data-testid="chat-log"] .cite').first().click();
     await page.waitForFunction(() => /PG 0*2\//.test(document.querySelector('[data-testid="status-page"]')?.textContent ?? ''), null, { timeout: 5000 });
   });
