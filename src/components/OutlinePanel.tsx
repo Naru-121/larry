@@ -30,7 +30,7 @@ function OutlineList({ items, depth, onGo, current }: {
       {items.map((item, i) => (
         <div key={`${depth}-${i}`} className="py-0.5">
           <button
-            className={`text-left text-[12px] leading-snug w-full flex gap-2 rounded px-1 py-0.5 hover:bg-white/5 ${
+            className={`text-left text-[12px] leading-snug w-full flex gap-2 rounded px-1 py-0.5 hover:bg-[var(--surface-hover)] ${
               item.page === current ? 'text-accent' : 'text-text/90 hover:text-accent'
             }`}
             onClick={() => item.page && onGo(item.page)}
@@ -38,7 +38,7 @@ function OutlineList({ items, depth, onGo, current }: {
             title={item.page ? `Go to page ${item.page}` : 'No page target'}
           >
             <span className="flex-1">{item.title}</span>
-            {item.page && <span className="text-muted/70 tabular-nums text-[11px]">{item.page}</span>}
+            {item.page && <span className="text-muted tabular-nums text-[11px]">{item.page}</span>}
           </button>
           {item.children.length > 0 && <OutlineList items={item.children} depth={depth + 1} onGo={onGo} current={current} />}
         </div>
@@ -144,7 +144,7 @@ export const OutlinePanel: React.FC = () => {
 
   return (
     <div className="flex flex-col gap-2" data-testid="outline-panel">
-      <div className="flex overflow-hidden text-[11px] sticky top-0 z-10 bevel-out" style={{ background: '#1f1829', borderRadius: 3 }}>
+      <div className="flex overflow-hidden text-[11px] sticky top-0 z-10 bevel-out" style={{ background: 'var(--surface-1)', borderRadius: 3 }}>
         <button
           className={`flex-1 px-2 py-1 flex items-center justify-center gap-1 ${mode === 'outline' ? 'retro-accent' : 'retro-dim'}`}
           onClick={() => setMode('outline')}

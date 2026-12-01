@@ -44,6 +44,8 @@ pub fn run() {
       commands::add_recent_file,
       commands::get_settings,
       commands::set_settings,
+      commands::get_ui_state,
+      commands::set_ui_state,
       commands::get_credential,
       commands::set_credential,
       commands::delete_credential,

@@ -13,7 +13,7 @@ export const Toasts: React.FC = () => {
         <div
           key={toast.id}
           className="toast flex items-start gap-2 px-3 py-2 text-[12px] retro-panel"
-          style={toast.kind === 'error' ? { background: '#2a1414', color: '#ffb4a8' } : undefined}
+          style={toast.kind === 'error' ? { background: 'var(--danger-bg)', color: 'var(--danger-text)' } : undefined}
           data-testid={`toast-${toast.kind}`}
         >
           <InfoIcon className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />

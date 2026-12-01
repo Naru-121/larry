@@ -99,7 +99,7 @@ export const AskPanel: React.FC = () => {
   return (
     <div className="flex flex-col h-full min-h-0" data-testid="ask-panel">
       <div className="flex items-center gap-2 pb-2 text-[12px]">
-        <span className={`led ${health.state === 'ok' ? '' : 'busy'}`} style={health.state === 'nokey' || health.state === 'down' ? { background: '#d9534f', boxShadow: '0 0 6px #d9534f', animation: 'none' } : undefined} data-testid="ai-health" data-state={health.state} />
+        <span className={`led ${health.state === 'ok' ? '' : 'busy'}`} style={health.state === 'nokey' || health.state === 'down' ? { background: 'var(--danger)', boxShadow: '0 0 6px var(--danger)', animation: 'none' } : undefined} data-testid="ai-health" data-state={health.state} />
         <span className="truncate">{provider.label}</span>
         <span className="retro-dim truncate">· {model}</span>
         <span className="flex-1" />
@@ -121,7 +121,7 @@ export const AskPanel: React.FC = () => {
       <div ref={logRef} className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-1" data-testid="chat-log">
         {messages.length === 0 && !busy && <div className="retro-dim text-[12px] p-1">Ask anything about this document. Larry cites pages as clickable [p. N].</div>}
         {messages.map((m, i) => (
-          <div key={i} className={m.role === 'user' ? 'bevel-in p-2 text-[12.5px]' : 'p-2 text-[12.5px]'} style={{ background: m.role === 'user' ? '#120e19' : 'transparent' }} data-testid={`chat-${m.role}`}>
+          <div key={i} className={m.role === 'user' ? 'bevel-in p-2 text-[12.5px]' : 'p-2 text-[12.5px]'} style={{ background: m.role === 'user' ? 'var(--surface-sunk)' : 'transparent' }} data-testid={`chat-${m.role}`}>
             <div className="font-pixel text-[15px] retro-dim mb-0.5">{m.role === 'user' ? 'YOU' : 'LARRY'}</div>
             {m.role === 'assistant' ? <AiMarkdown content={m.content} onCite={(p) => useStore.getState().requestPage(p, true)} /> : <div className="whitespace-pre-wrap">{m.content}</div>}
           </div>
@@ -132,7 +132,7 @@ export const AskPanel: React.FC = () => {
             {streaming ? <AiMarkdown content={streaming} onCite={(p) => useStore.getState().requestPage(p, true)} /> : <span className="font-pixel retro-accent caret">THINKING</span>}
           </div>
         )}
-        {error && <div className="p-2 text-[12px] bevel-in" style={{ background: '#2a1414', color: '#ffb4a8' }} data-testid="chat-error">{error}</div>}
+        {error && <div className="p-2 text-[12px] bevel-in" style={{ background: 'var(--danger-bg)', color: 'var(--danger-text)' }} data-testid="chat-error">{error}</div>}
       </div>
 
       <div className="flex flex-wrap gap-1 pt-2">

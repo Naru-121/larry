@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Sha256, Digest};
 use tauri::State;
-use rusqlite::params;
+use rusqlite::{params, Connection};
 use rusqlite::OptionalExtension;
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use crate::db::{Db, RecentFile, Settings};
@@ -191,6 +191,107 @@ pub fn set_settings(db: State<'_, Db>, settings: Settings) -> Result<(), String>
   settings.save(&*conn).map_err(|e| e.to_string())
 }
 
+// ---------- UI state (`ui.*` rows in the settings table) ----------
+
+const UI_KEY_PREFIX: &str = "ui.";
+const UI_VALUE_MAX_BYTES: usize = 64 * 1024;
+
+/// 1–64 chars of `[A-Za-z0-9._-]`.
+fn ui_key_valid(key: &str) -> bool {
+  (1..=64).contains(&key.len())
+    && key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+pub fn get_ui_state_inner(conn: &Connection, key: &str) -> Result<Option<String>, String> {
+  if !ui_key_valid(key) {
+    return Err("invalid key".into());
+  }
+  let full = format!("{}{}", UI_KEY_PREFIX, key);
+  conn.query_row("SELECT value FROM settings WHERE key = ?1", params![full], |r| r.get::<_, String>(0))
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
+pub fn set_ui_state_inner(conn: &Connection, key: &str, value: &str) -> Result<(), String> {
+  if !ui_key_valid(key) {
+    return Err("invalid key".into());
+  }
+  if value.len() > UI_VALUE_MAX_BYTES {
+    return Err("value too large".into());
+  }
+  let full = format!("{}{}", UI_KEY_PREFIX, key);
+  conn.execute(
+    "INSERT INTO settings (key, value) VALUES (?1, ?2)
+     ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+    params![full, value],
+  ).map_err(|e| e.to_string())?;
+  Ok(())
+}
+
+#[tauri::command]
+pub fn get_ui_state(db: State<'_, Db>, key: String) -> Result<Option<String>, String> {
+  let conn = db.conn();
+  get_ui_state_inner(&conn, &key)
+}
+
+#[tauri::command]
+pub fn set_ui_state(db: State<'_, Db>, key: String, value: String) -> Result<(), String> {
+  let conn = db.conn();
+  set_ui_state_inner(&conn, &key, &value)
+}
+
+#[cfg(test)]
+mod ui_state_tests {
+  use super::*;
+  use crate::db::{temp_db, Settings};
+
+  #[test]
+  fn ui_state_round_trip_and_overwrite() {
+    let conn = temp_db();
+    assert_eq!(get_ui_state_inner(&conn, "session.tabs").unwrap(), None);
+    set_ui_state_inner(&conn, "session.tabs", "[1,2]").unwrap();
+    assert_eq!(get_ui_state_inner(&conn, "session.tabs").unwrap(), Some("[1,2]".into()));
+    set_ui_state_inner(&conn, "session.tabs", "[3]").unwrap();
+    assert_eq!(get_ui_state_inner(&conn, "session.tabs").unwrap(), Some("[3]".into()));
+    // Stored under the prefixed key, not the bare one.
+    let raw: String = conn.query_row("SELECT value FROM settings WHERE key = 'ui.session.tabs'", [], |r| r.get(0)).unwrap();
+    assert_eq!(raw, "[3]");
+    assert_eq!(get_ui_state_inner(&conn, "missing").unwrap(), None);
+  }
+
+  #[test]
+  fn ui_state_rejects_invalid_keys() {
+    let conn = temp_db();
+    for bad in ["", "has space", "slash/key", "emoji\u{1F600}", &"k".repeat(65)] {
+      assert_eq!(set_ui_state_inner(&conn, bad, "x"), Err("invalid key".into()), "set {bad:?}");
+      assert_eq!(get_ui_state_inner(&conn, bad), Err("invalid key".into()), "get {bad:?}");
+    }
+    assert!(set_ui_state_inner(&conn, &"k".repeat(64), "x").is_ok());
+    assert!(set_ui_state_inner(&conn, "a.b_c-d", "x").is_ok());
+  }
+
+  #[test]
+  fn ui_state_rejects_oversize_value() {
+    let conn = temp_db();
+    let max = "v".repeat(64 * 1024);
+    assert!(set_ui_state_inner(&conn, "layout", &max).is_ok());
+    let too_big = "v".repeat(64 * 1024 + 1);
+    assert_eq!(set_ui_state_inner(&conn, "layout", &too_big), Err("value too large".into()));
+    // The rejected write did not clobber the previous value.
+    assert_eq!(get_ui_state_inner(&conn, "layout").unwrap(), Some(max));
+  }
+
+  #[test]
+  fn saving_settings_keeps_ui_rows() {
+    let conn = temp_db();
+    set_ui_state_inner(&conn, "panel", "{\"w\":320}").unwrap();
+    Settings::default().save(&conn).unwrap();
+    let loaded = Settings::load(&conn).unwrap();
+    assert_eq!(loaded.accent_color, Settings::default().accent_color);
+    assert_eq!(get_ui_state_inner(&conn, "panel").unwrap(), Some("{\"w\":320}".into()));
+  }
+}
+
 // ---------- Credentials (Windows Credential Manager via keyring) ----------
 
 /// Test runs (LARRY_DATA_DIR set) use a separate keyring service so they can
@@ -245,13 +346,21 @@ pub struct AIMessage {
   pub content: String,
 }
 
+/// Base URL of an OpenAI-compatible API, with a version segment. Providers put
+/// it in different places: `…/v1` (OpenAI, Groq, OpenRouter), `…/v1beta/openai`
+/// (Gemini). Only add `/v1` when the path has no `/v<digit>…` segment at all.
+pub fn openai_base(base: &str) -> String {
+  let b = base.trim().trim_end_matches('/');
+  let path = b.splitn(4, '/').nth(3).unwrap_or("");
+  let versioned = path.split('/').any(|seg| {
+    let mut c = seg.chars();
+    c.next() == Some('v') && c.next().is_some_and(|d| d.is_ascii_digit())
+  });
+  if versioned { b.to_string() } else { format!("{}/v1", b) }
+}
+
 fn openai_url(base: &str) -> String {
-  let b = base.trim_end_matches('/');
-  if b.ends_with("/v1") {
-    format!("{}/chat/completions", b)
-  } else {
-    format!("{}/v1/chat/completions", b)
-  }
+  format!("{}/chat/completions", openai_base(base))
 }
 
 fn anthropic_url(base: &str) -> String {
@@ -402,11 +511,7 @@ pub async fn ai_models(base_url: Option<String>, provider: Option<String>, api_k
     .map(|b| b.trim().to_string())
     .filter(|b| !b.is_empty())
     .ok_or_else(|| "set a base URL in Settings".to_string())?;
-  let url = if base.trim_end_matches('/').ends_with("/v1") {
-    format!("{}/models", base.trim_end_matches('/'))
-  } else {
-    format!("{}/v1/models", base.trim_end_matches('/'))
-  };
+  let url = format!("{}/models", openai_base(&base));
   let mut request = ai_client().get(&url);
   if let Some(key) = api_key.as_deref().filter(|k| !k.trim().is_empty()) {
     request = if provider == "anthropic" {
@@ -566,6 +671,17 @@ mod tests {
       },
     }
   }
-}
 
-// ensure `Path` is reachable in tests (re-exported via `use super::*`)
+  #[test]
+  fn openai_base_handles_each_providers_version_segment() {
+    assert_eq!(openai_url("https://api.openai.com/v1"), "https://api.openai.com/v1/chat/completions");
+    assert_eq!(openai_url("https://api.groq.com/openai/v1/"), "https://api.groq.com/openai/v1/chat/completions");
+    assert_eq!(openai_url("https://openrouter.ai/api/v1"), "https://openrouter.ai/api/v1/chat/completions");
+    assert_eq!(
+      openai_url("https://generativelanguage.googleapis.com/v1beta/openai"),
+      "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    );
+    assert_eq!(openai_url("http://localhost:20128"), "http://localhost:20128/v1/chat/completions");
+    assert_eq!(openai_base("http://localhost:20128/v1"), "http://localhost:20128/v1");
+  }
+}

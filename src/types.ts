@@ -31,6 +31,10 @@ export interface Settings {
   ai_context_limit: number;
   /** JSON object of key overrides: {"command.id": ["ctrl+j"]} */
   keymap: string;
+  /** 'dark' | 'light' | 'system' */
+  ui_theme: 'dark' | 'light' | 'system';
+  /** Interface scale in [0.8, 1.5] */
+  ui_scale: number;
 }
 
 export interface OpenFileResult {

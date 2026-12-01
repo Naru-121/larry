@@ -18,6 +18,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { CheatSheet } from './components/CheatSheet';
 import { buildCommands } from './keys/commands';
 import { applyOverrides, createKeyHandler } from './keys/keymap';
+import { applyTheme } from './theme/theme';
 
 function App() {
   const files = useStore((s) => s.files);
@@ -81,15 +82,24 @@ function App() {
     return () => { cancelled = true; offDrag?.(); offOpen?.(); };
   }, [openPath]);
 
+  // theme + accent: data-theme on <html> and the accent tokens; follows the OS while the setting is 'system'
   useEffect(() => {
     if (!settings) return;
-    // '#f5a623' was 0.1.0's default amber: follow the new violet theme unless a colour was picked
-    const picked = /^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(settings.accent_color ?? '') && settings.accent_color.toLowerCase() !== '#f5a623';
-    const accent = picked ? settings.accent_color : '#a874ff';
-    document.documentElement.style.setProperty('--color-accent', accent);
+    const accent = settings.accent_color;
+    const theme = settings.ui_theme;
+    applyTheme(document.documentElement, { accent, theme });
+    if (theme !== 'system' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: light)');
+    const onChange = () => applyTheme(document.documentElement, { accent, theme: 'system' });
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [settings?.accent_color, settings?.ui_theme]);
+
+  useEffect(() => {
+    if (!settings) return;
     const size = settings.panel_font_size >= 11 && settings.panel_font_size <= 22 ? settings.panel_font_size : 13;
     document.documentElement.style.fontSize = `${size}px`;
-  }, [settings?.accent_color, settings?.panel_font_size]);
+  }, [settings?.panel_font_size]);
 
   // remember where you are (debounced)
   useEffect(() => {

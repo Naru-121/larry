@@ -3,8 +3,18 @@ import { useStore } from '../lib/store';
 import { aiModels, deleteCredential, getCredential, setCredential, setSettings } from '../lib/tauri';
 import { AI_SERVICE, getProvider, PRESETS, PROVIDERS } from '../ai/providers';
 import type { Settings } from '../types';
+import { applyTheme, normalizeAccent } from '../theme/theme';
 
 type Section = 'reading' | 'ai' | 'keys';
+
+/** A caption over a control. A div, not a label: a click on the caption must not press the first button inside. */
+const Group: React.FC<{ label: string; hint?: string; labelId?: string; children: React.ReactNode }> = ({ label, hint, labelId, children }) => (
+  <div className="block mb-3">
+    <span id={labelId} className="font-pixel text-[16px] retro-dim block mb-1">{label.toUpperCase()}</span>
+    {children}
+    {hint && <span className="retro-dim text-[11px] block mt-1">{hint}</span>}
+  </div>
+);
 
 const Field: React.FC<{ label: string; hint?: string; children: React.ReactNode }> = ({ label, hint, children }) => (
   <label className="block mb-3">
@@ -31,6 +41,16 @@ export const SettingsModal: React.FC = () => {
     if (!open || !draft) return;
     getCredential(AI_SERVICE, draft.ai_provider).then((k) => setHasKey(!!k)).catch(() => setHasKey(false));
   }, [open, draft?.ai_provider]);
+  // Live preview: while the dialog is open, the draft theme and accent show on the page. However it closes
+  // (Cancel, Escape, backdrop, x) the stored settings come back. Save stores the draft first, so it sticks.
+  useEffect(() => {
+    if (!open || !draft) return;
+    applyTheme(document.documentElement, { accent: draft.accent_color, theme: draft.ui_theme });
+    return () => {
+      const s = useStore.getState().settings;
+      if (s) applyTheme(document.documentElement, { accent: s.accent_color, theme: s.ui_theme });
+    };
+  }, [open, draft?.accent_color, draft?.ui_theme]);
   if (!open || !draft) return null;
 
   const close = () => useStore.getState().set({ settingsOpen: false });
@@ -65,7 +85,7 @@ export const SettingsModal: React.FC = () => {
         onKeyDown={(e) => { if (e.key === 'Escape') close(); }}>
         <div className="retro-titlebar flex items-center"><span className="flex-1">SETTINGS</span><button className="retro-x" onClick={close}>×</button></div>
         <div className="flex">
-          <nav className="w-[130px] p-2 flex flex-col gap-1" style={{ borderRight: '1px solid #050307', background: '#15101c' }}>
+          <nav className="w-[130px] p-2 flex flex-col gap-1" style={{ borderRight: '1px solid var(--edge)', background: 'var(--surface-sunk)' }}>
             {(['reading', 'ai', 'keys'] as Section[]).map((s) => (
               <button key={s} className={`retro-btn justify-start ${section === s ? 'on' : ''}`} onClick={() => setSection(s)} data-testid={`settings-${s}`}>
                 {s === 'reading' ? 'Reading' : s === 'ai' ? 'AI' : 'Keys'}
@@ -80,17 +100,29 @@ export const SettingsModal: React.FC = () => {
                     <option value={0}>Light</option><option value={1}>Dark</option><option value={2}>Sepia</option>
                   </select>
                 </Field>
+                <Group label="Theme" labelId="theme-label" hint="System follows Windows light or dark.">
+                  <div className="flex" role="group" aria-labelledby="theme-label" data-testid="setting-theme">
+                    {(['dark', 'light', 'system'] as const).map((t, i) => (
+                      <button key={t} type="button" aria-pressed={draft.ui_theme === t}
+                        className={`retro-btn ${draft.ui_theme === t ? 'on' : ''}`}
+                        style={{ borderRadius: i === 0 ? '3px 0 0 3px' : i === 2 ? '0 3px 3px 0' : 0, marginLeft: i ? -1 : 0 }}
+                        onClick={() => patch({ ui_theme: t })} data-testid={`theme-${t}`}>
+                        {t === 'dark' ? 'Dark' : t === 'light' ? 'Light' : 'System'}
+                      </button>
+                    ))}
+                  </div>
+                </Group>
                 <Field label="Interface size" hint="Panels and menus (the page itself follows the zoom).">
                   <input type="range" min={11} max={18} value={draft.panel_font_size} onChange={(e) => patch({ panel_font_size: Number(e.target.value) })} className="w-full" />
                 </Field>
-                <Field label="Accent colour">
+                <Group label="Accent colour">
                   <div className="flex gap-2 items-center">
                     {['#a874ff', '#ff5fa2', '#5ee7c6', '#7aa2ff', '#f5a623'].map((c) => (
-                      <button key={c} onClick={() => patch({ accent_color: c })} className="w-7 h-7 bevel-out" style={{ background: c, outline: draft.accent_color === c ? '2px solid #fff' : 'none' }} />
+                      <button key={c} onClick={() => patch({ accent_color: c })} className="w-7 h-7 bevel-out" style={{ background: c, outline: normalizeAccent(draft.accent_color) === c ? '2px solid var(--text)' : 'none' }} />
                     ))}
-                    <input type="color" value={draft.accent_color} onChange={(e) => patch({ accent_color: e.target.value })} />
+                    <input type="color" value={normalizeAccent(draft.accent_color)} onChange={(e) => patch({ accent_color: e.target.value })} />
                   </div>
-                </Field>
+                </Group>
               </>
             )}
 
@@ -137,12 +169,12 @@ export const SettingsModal: React.FC = () => {
                   <textarea className="retro-input font-mono" style={{ height: 150, padding: 8, resize: 'vertical' }} value={draft.keymap}
                     onChange={(e) => { patch({ keymap: e.target.value }); setKeymapErr(null); }} data-testid="setting-keymap" />
                 </Field>
-                {keymapErr && <div className="text-[12px]" style={{ color: '#ffb4a8' }}>{keymapErr}</div>}
+                {keymapErr && <div className="text-[12px]" style={{ color: 'var(--danger-text)' }}>{keymapErr}</div>}
               </>
             )}
           </div>
         </div>
-        <div className="flex justify-end gap-2 p-3" style={{ borderTop: '1px solid #050307' }}>
+        <div className="flex justify-end gap-2 p-3" style={{ borderTop: '1px solid var(--edge)' }}>
           <button className="retro-btn" onClick={close}>Cancel</button>
           <button className="retro-btn retro-btn-accent" onClick={() => void save()} data-testid="save-settings">Save</button>
         </div>

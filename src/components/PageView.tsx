@@ -185,7 +185,7 @@ const PageViewInner: React.FC<Props> = ({
         </div>
       )}
       {failed && (
-        <div className="absolute inset-0 flex items-center justify-center text-xs text-red-500 bg-white/90 px-4 text-center">
+        <div className="absolute inset-0 flex items-center justify-center text-xs text-[var(--danger)] bg-surface/90 px-4 text-center">
           {failed}
         </div>
       )}

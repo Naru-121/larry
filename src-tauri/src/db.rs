@@ -62,8 +62,25 @@ impl Db {
     if version < 1 {
       conn.execute_batch("PRAGMA user_version = 1;").map_err(|e| e.to_string())?;
     }
+    if version < 2 {
+      // 0.1.0 shipped amber (#f5a623) as its default accent. Move that stored default to
+      // violet once; an amber picked after this migration has version 2 and is kept.
+      conn.execute(
+        "UPDATE settings SET value = '#a874ff' WHERE key = 'accent_color' AND lower(value) = '#f5a623'",
+        [],
+      ).map_err(|e| e.to_string())?;
+      conn.execute_batch("PRAGMA user_version = 2;").map_err(|e| e.to_string())?;
+    }
     Ok(())
   }
+}
+
+/// In-memory database with the real schema, for unit tests.
+#[cfg(test)]
+pub fn temp_db() -> Connection {
+  let conn = Connection::open_in_memory().expect("in-memory db");
+  conn.execute_batch(include_str!("../migrations/001_init.sql")).expect("schema");
+  conn
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -90,6 +107,10 @@ pub struct Settings {
   pub ai_context_limit: i32,
   /// JSON object of user key-binding overrides, stored as text.
   pub keymap: String,
+  /// "dark" | "light" | "system".
+  pub ui_theme: String,
+  /// Interface scale factor, in [0.8, 1.5].
+  pub ui_scale: f64,
 }
 
 impl Default for Settings {
@@ -103,6 +124,8 @@ impl Default for Settings {
       ai_model: "gemini-2.5-flash".into(),
       ai_context_limit: 8192,
       keymap: "{}".into(),
+      ui_theme: "dark".into(),
+      ui_scale: 1.0,
     }
   }
 }
@@ -124,6 +147,8 @@ impl Settings {
         "ai_model" => s.ai_model = row.1,
         "ai_context_limit" => s.ai_context_limit = row.1.parse().unwrap_or(8192),
         "keymap" => s.keymap = row.1,
+        "ui_theme" => s.ui_theme = row.1,
+        "ui_scale" => s.ui_scale = row.1.parse().unwrap_or(1.0),
         _ => {}
       }
     }
@@ -161,6 +186,11 @@ impl Settings {
       ai_provider: provider,
       ai_context_limit: if (1024..=200_000).contains(&self.ai_context_limit) { self.ai_context_limit } else { d.ai_context_limit },
       keymap,
+      ui_theme: match self.ui_theme.trim() {
+        t @ ("dark" | "light" | "system") => t.to_string(),
+        _ => d.ui_theme.clone(),
+      },
+      ui_scale: if self.ui_scale.is_finite() { self.ui_scale.clamp(0.8, 1.5) } else { d.ui_scale },
     }
   }
 
@@ -176,6 +206,8 @@ impl Settings {
       ("ai_model", s.ai_model.clone()),
       ("ai_context_limit", s.ai_context_limit.to_string()),
       ("keymap", s.keymap.clone()),
+      ("ui_theme", s.ui_theme.clone()),
+      ("ui_scale", s.ui_scale.to_string()),
     ];
     for (k, v) in pairs {
       conn.execute(
@@ -229,7 +261,7 @@ mod tests {
   }
 
   /// Blank or invalid stored settings fall back to defaults, a single bad
-  /// field is fixed without discarding the rest, and a fresh DB is version 1.
+  /// field is fixed without discarding the rest, and a fresh DB is version 2.
   #[test]
   fn blank_or_invalid_settings_fall_back_to_defaults() {
     let dir = scratch_dir("settings");
@@ -238,7 +270,7 @@ mod tests {
     {
       let conn = db.conn();
       let v: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-      assert_eq!(v, 1);
+      assert_eq!(v, 2);
       for (k, v) in [("accent_color", ""), ("panel_font_size", "0"), ("default_dark_mode", "0"),
                      ("ai_provider", ""), ("ai_base_url", ""), ("ai_model", ""), ("ai_context_limit", "0"),
                      ("keymap", "[1,2]")] {
@@ -267,5 +299,57 @@ mod tests {
     }
     drop(db);
     let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn theme_and_scale_are_sanitized() {
+    let base = Settings::default();
+    assert_eq!(base.ui_theme, "dark");
+    assert_eq!(base.ui_scale, 1.0);
+    let s = Settings { ui_theme: " light ".into(), ui_scale: 9.0, ..Settings::default() }.sanitized();
+    assert_eq!(s.ui_theme, "light");
+    assert_eq!(s.ui_scale, 1.5);
+    let s = Settings { ui_theme: "neon".into(), ui_scale: 0.1, ..Settings::default() }.sanitized();
+    assert_eq!(s.ui_theme, "dark");
+    assert_eq!(s.ui_scale, 0.8);
+    let s = Settings { ui_theme: "system".into(), ui_scale: f64::NAN, ..Settings::default() }.sanitized();
+    assert_eq!(s.ui_theme, "system");
+    assert_eq!(s.ui_scale, 1.0);
+    let s = Settings { ui_scale: f64::INFINITY, ..Settings::default() }.sanitized();
+    assert_eq!(s.ui_scale, 1.0);
+  }
+
+  #[test]
+  fn new_fields_round_trip_through_storage() {
+    let conn = temp_db();
+    let s = Settings { ui_theme: "light".into(), ui_scale: 1.25, ..Settings::default() };
+    s.save(&conn).unwrap();
+    let loaded = Settings::load(&conn).unwrap();
+    assert_eq!(loaded.ui_theme, "light");
+    assert_eq!(loaded.ui_scale, 1.25);
+  }
+
+  /// Amber stored by 0.1.0 becomes violet exactly once; amber chosen afterwards stays amber.
+  #[test]
+  fn accent_migration_runs_once() {
+    let conn = temp_db();
+    conn.execute("INSERT INTO settings (key, value) VALUES ('accent_color', '#F5A623')", []).unwrap();
+    Db::migrate(&conn).unwrap();
+    let v: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+    assert_eq!(v, 2);
+    assert_eq!(Settings::load(&conn).unwrap().accent_color, "#a874ff");
+
+    // The user now picks amber on purpose: a later open must not rewrite it.
+    conn.execute("UPDATE settings SET value = '#f5a623' WHERE key = 'accent_color'", []).unwrap();
+    Db::migrate(&conn).unwrap();
+    assert_eq!(Settings::load(&conn).unwrap().accent_color, "#f5a623");
+  }
+
+  #[test]
+  fn accent_migration_leaves_other_colours_alone() {
+    let conn = temp_db();
+    conn.execute("INSERT INTO settings (key, value) VALUES ('accent_color', '#ff5fa2')", []).unwrap();
+    Db::migrate(&conn).unwrap();
+    assert_eq!(Settings::load(&conn).unwrap().accent_color, "#ff5fa2");
   }
 }

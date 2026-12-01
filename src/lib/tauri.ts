@@ -72,3 +72,17 @@ export async function aiChatStream(req: AIChatRequest, onToken: (token: string) 
 }
 
 export const aiModels = (provider: string, baseUrl: string, apiKey = '') => invoke<string[]>('ai_models', { provider, baseUrl, apiKey });
+
+/** Small UI state kept in SQLite (key "ui.<key>"): open-tab session, panel layout. */
+export const getUiState = (key: string) => invoke<string | null>('get_ui_state', { key });
+export const setUiState = (key: string, value: string) => invoke<void>('set_ui_state', { key, value });
+
+/** Read a JSON ui-state value, falling back to `fallback` on any error or bad JSON. */
+export async function loadUi<T>(key: string, fallback: T): Promise<T> {
+  try {
+    const raw = await getUiState(key);
+    return raw ? { ...fallback, ...JSON.parse(raw) } : fallback;
+  } catch {
+    return fallback;
+  }
+}
