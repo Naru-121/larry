@@ -76,6 +76,50 @@ export function onAccentFor(accent: string): '#ffffff' | '#12091f' {
   return contrastRatio(accent, ON_ACCENT_DARK) >= contrastRatio(accent, ON_ACCENT_LIGHT) ? ON_ACCENT_DARK : ON_ACCENT_LIGHT;
 }
 
+// ---- the accent's press shade, exactly as index.css mixes it: color-mix(in oklab, accent N%, black) ----
+
+const toLinear = (c: number) => { const s = c / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+const fromLinear = (v: number) => {
+  const s = v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055;
+  return Math.round(Math.min(1, Math.max(0, s)) * 255);
+};
+
+/** Mix a colour with black in oklab (black is 0,0,0 there, so this scales L, a and b), like CSS color-mix. */
+export function darkenOklab(hex: string, keep: number): string {
+  const [r, g, b] = channels(hex).map(toLinear);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b) * keep;
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b) * keep;
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b) * keep;
+  const out = [
+    4.0767416621 * l ** 3 - 3.3077115913 * m ** 3 + 0.2309699292 * s ** 3,
+    -1.2684380046 * l ** 3 + 2.6097574011 * m ** 3 - 0.3413193965 * s ** 3,
+    -0.0041960863 * l ** 3 - 0.7034186147 * m ** 3 + 1.7076147010 * s ** 3,
+  ].map(fromLinear);
+  return `#${out.map((c) => c.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** --accent-press: the accent 80% toward black. Title bars stripe it with a darker line (85% of it). */
+export const pressShadeOf = (accent: string) => darkenOklab(accent, 0.8);
+
+/** The two scanline stripes of a title bar drawn from `press`. */
+export const titlebarStripes = (press: string) => [press, darkenOklab(press, 0.85)];
+
+/**
+ * A title bar's shade and text colour, with the text at 4.5:1 or better on BOTH scanline stripes.
+ * Light accents (mint) keep the usual press shade with dark ink. Otherwise the text is white and the
+ * shade darkens in 5% steps until white passes, so mid-tone accents (blue, amber) stay readable.
+ */
+export function titlebarFor(accent: string): { press: string; ink: '#ffffff' | '#12091f' } {
+  const worst = (ink: string, press: string) => Math.min(...titlebarStripes(press).map((s) => contrastRatio(ink, s)));
+  const press = pressShadeOf(accent);
+  if (worst(ON_ACCENT_LIGHT, press) >= 4.5) return { press, ink: ON_ACCENT_LIGHT };
+  for (let keep = 0.8; keep > 0.05; keep -= 0.05) {
+    const p = darkenOklab(accent, keep);
+    if (worst(ON_ACCENT_DARK, p) >= 4.5) return { press: p, ink: ON_ACCENT_DARK };
+  }
+  return { press: '#000000', ink: ON_ACCENT_DARK };
+}
+
 /** Resolve the stored setting; 'system' follows the OS light/dark preference. */
 export function resolveTheme(setting: ThemeSetting, systemPrefersLight: boolean): ThemeName {
   if (setting === 'light' || setting === 'dark') return setting;
@@ -99,4 +143,8 @@ export function applyTheme(root: HTMLElement, opts: { accent: string; theme: The
   root.style.setProperty('--accent', accent);
   root.style.setProperty('--accent-text', accentTextFor(accent, SURFACE_1[theme]));
   root.style.setProperty('--on-accent', onAccentFor(accent));
+  root.style.setProperty('--accent-press', pressShadeOf(accent));
+  const bar = titlebarFor(accent);
+  root.style.setProperty('--titlebar-press', bar.press);
+  root.style.setProperty('--on-accent-strong', bar.ink);
 }

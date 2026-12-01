@@ -393,6 +393,17 @@ const AI_SERVICE: &str = "larry-ai";
 /// Provider ids, which are also the keyring usernames.
 const AI_PROVIDERS: [&str; 2] = ["openai", "anthropic"];
 
+/// The base URL the panel uses when Settings leaves it empty (mirrors src/ai/providers.ts).
+fn default_base_url(provider: &str) -> &'static str {
+  if provider == "anthropic" { "https://api.anthropic.com" } else { "https://generativelanguage.googleapis.com/v1beta/openai" }
+}
+
+/// The saved base URL as the panel sees it: the setting, or the provider default when it is empty.
+fn effective_base_url<'a>(saved: &'a Settings, provider: &str) -> &'a str {
+  let b = saved.ai_base_url.trim();
+  if b.is_empty() { default_base_url(provider) } else { b }
+}
+
 fn same_base_url(a: &str, b: &str) -> bool {
   a.trim().trim_end_matches('/').eq_ignore_ascii_case(b.trim().trim_end_matches('/'))
 }
@@ -409,7 +420,7 @@ fn resolve_api_key(saved: &Settings, provider: &str, base_url: &str, api_key: &s
   }
   match read_credential(AI_SERVICE, provider)? {
     None => Ok(String::new()), // local endpoints need no key
-    Some(_) if provider != saved.ai_provider.trim() || !same_base_url(base_url, &saved.ai_base_url) =>
+    Some(_) if provider != saved.ai_provider.trim() || !same_base_url(base_url, effective_base_url(saved, provider)) =>
       Err("the saved key is only sent to the saved base URL. Save the settings first, or type the key to try this URL".into()),
     Some(key) => Ok(key),
   }
@@ -813,6 +824,10 @@ mod tests {
     assert!(resolve_api_key(&saved, "nope", "https://api.groq.com/openai/v1", "").is_err());
     assert!(same_base_url("https://api.groq.com/openai/v1/", " https://API.groq.com/openai/v1"));
     assert!(!same_base_url("https://api.groq.com/openai/v1", "https://evil.example/v1"));
+    // an empty saved base URL means the provider default, which the panel then uses
+    let blank = Settings { ai_provider: "anthropic".into(), ai_base_url: "  ".into(), ..Settings::default() };
+    assert_eq!(effective_base_url(&blank, "anthropic"), "https://api.anthropic.com");
+    assert_eq!(effective_base_url(&saved, "openai"), "https://api.groq.com/openai/v1");
   }
 
   #[test]

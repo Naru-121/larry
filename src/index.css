@@ -38,7 +38,7 @@
   --accent-press: color-mix(in oklab, var(--accent) 80%, black);
   --accent-text: #a874ff;
   --on-accent: #12091f;
-  --on-accent-strong: #ffffff;   /* sits on the darker press shade in both themes */
+  --on-accent-strong: #ffffff;   /* title-bar text; applyTheme picks white or ink per accent (theme.ts titlebarFor) */
   --selection: color-mix(in srgb, var(--accent) 40%, transparent);
   --search-hit: color-mix(in srgb, var(--accent) 38%, transparent);
   --search-active: rgba(255, 95, 162, 0.7);
@@ -52,7 +52,8 @@
   --focus-ring: var(--accent-text);
   --led: var(--accent);
   --led-busy: #ff5fa2;
-  --titlebar-bg: repeating-linear-gradient(0deg, var(--accent-press) 0 2px, color-mix(in oklab, var(--accent-press) 85%, black) 2px 3px);
+  --titlebar-press: var(--accent-press); /* set by applyTheme so the title text always reaches 4.5:1 */
+  --titlebar-bg: repeating-linear-gradient(0deg, var(--titlebar-press) 0 2px, color-mix(in oklab, var(--titlebar-press) 85%, black) 2px 3px);
   --title-glow: color-mix(in srgb, var(--accent) 60%, transparent);
 
   /* states */

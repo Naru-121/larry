@@ -189,6 +189,53 @@ try {
     return `${s.size}px, contrast ${s.contrast.toFixed(1)}:1`;
   });
 
+  await check('title bars: text keeps 4.5:1 on a light accent (mint)', async () => {
+    await page.mouse.click(30, 400);
+    await key('Control+k');
+    await page.waitForSelector('[data-testid="command-palette"] .retro-titlebar', { timeout: 3000 });
+    const c = await page.evaluate(() => {
+      const bar = document.querySelector('[data-testid="command-palette"] .retro-titlebar');
+      const press = document.documentElement.style.getPropertyValue('--titlebar-press').trim();
+      const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+      const rgb = (c) => c.match(/\d+(\.\d+)?/g).slice(0, 3).map(Number);
+      const lum = ([r, g, b]) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const a = lum(rgb(getComputedStyle(bar).color)); const b = lum(hex(press));
+      return { press, ink: getComputedStyle(bar).color, ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) };
+    });
+    await key('Escape');
+    assert.ok(c.ratio >= 4.5, JSON.stringify(c));
+    return `${c.ink} on ${c.press}: ${c.ratio.toFixed(1)}:1`;
+  });
+
+  for (const [w, h] of [[1024, 640], [1920, 1080]]) {
+    await check(`window ${w}x${h} at XL with the panel docked: nothing clipped or off-screen`, async () => {
+      resizeWindow(child.pid, w, h);
+      await sleep(900);
+      const r = await page.evaluate(() => {
+        const box = (sel) => document.querySelector(sel)?.getBoundingClientRect();
+        const el = (sel) => document.querySelector(sel);
+        const header = el('header'); const status = el('[data-testid="status-bar"]');
+        return {
+          vw: innerWidth, vh: innerHeight,
+          overflowX: document.documentElement.scrollWidth > innerWidth,
+          headerClipped: header.scrollWidth > header.clientWidth + 1,
+          statusClipped: status.scrollWidth > status.clientWidth + 1,
+          statusBottom: box('[data-testid="status-bar"]').bottom,
+          viewer: box('[data-testid="viewer"]').width,
+          panel: box('[data-testid="panel-dock-left"]')?.width ?? 0,
+        };
+      });
+      assert.ok(!r.overflowX, 'page scrolls sideways');
+      assert.ok(!r.headerClipped, 'toolbar content is clipped');
+      assert.ok(!r.statusClipped, 'status bar text is clipped');
+      assert.ok(r.statusBottom <= r.vh + 1, `status bar below the window (${r.statusBottom} > ${r.vh})`);
+      assert.ok(r.viewer >= 300, `PDF area only ${r.viewer}px`);
+      assert.ok(r.panel >= 200, `panel only ${r.panel}px`);
+      return `viewport ${r.vw}x${r.vh}, PDF ${Math.round(r.viewer)} px, panel ${Math.round(r.panel)} px`;
+    });
+  }
+  resizeWindow(child.pid, 1366, 768);
+
   await sleep(1500); // let the debounced session/layout writes land
 
   await check('window: the X button (WM_CLOSE) closes the app', async () => {

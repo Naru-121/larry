@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
-  accentTextFor, applyTheme, contrastRatio, DEFAULT_ACCENT, normalizeAccent, onAccentFor, resolveTheme, SURFACE_1,
+  accentTextFor, applyTheme, contrastRatio, darkenOklab, DEFAULT_ACCENT, normalizeAccent, onAccentFor,
+  pressShadeOf, resolveTheme, SURFACE_1, titlebarFor, titlebarStripes,
 } from '../src/theme/theme';
 
 const ACCENTS = ['#a874ff', '#f5a623', '#ffff00', '#222222'];
@@ -71,6 +72,32 @@ describe('onAccentFor', () => {
   });
 });
 
+describe('title bars (text on the press shade)', () => {
+  // every swatch offered in Settings, plus extremes a hand-typed accent could be
+  const SWATCHES = ['#a874ff', '#ff5fa2', '#5ee7c6', '#7aa2ff', '#f5a623', '#ffff00', '#ffffff', '#222222'];
+
+  it('matches CSS color-mix(in oklab, x 80%, black) for known values', () => {
+    expect(darkenOklab('#000000', 0.8)).toBe('#000000');
+    expect(darkenOklab('#ffffff', 1)).toBe('#ffffff');
+    // white at 80% in oklab is L=0.8 grey, which is about #bebebe in sRGB
+    expect(parseInt(darkenOklab('#ffffff', 0.8).slice(1, 3), 16)).toBeGreaterThanOrEqual(0xbc);
+    expect(parseInt(darkenOklab('#ffffff', 0.8).slice(1, 3), 16)).toBeLessThanOrEqual(0xc0);
+  });
+
+  it.each(SWATCHES)('title text on %s keeps at least 4.5:1 on both stripes', (accent) => {
+    const { press, ink } = titlebarFor(accent);
+    for (const stripe of titlebarStripes(press)) {
+      expect(contrastRatio(ink, stripe)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('mint gets dark ink on the usual shade; violet keeps white; amber darkens for white', () => {
+    expect(titlebarFor('#5ee7c6')).toEqual({ press: pressShadeOf('#5ee7c6'), ink: '#12091f' });
+    expect(titlebarFor('#a874ff').ink).toBe('#ffffff');
+    expect(titlebarFor('#f5a623').ink).toBe('#ffffff');
+  });
+});
+
 describe('resolveTheme', () => {
   it('uses the OS preference only for system', () => {
     expect(resolveTheme('dark', true)).toBe('dark');
@@ -99,6 +126,9 @@ describe('applyTheme', () => {
     expect(props['--accent']).toBe('#f5a623');
     expect(contrastRatio(props['--accent-text'], SURFACE_1.light)).toBeGreaterThanOrEqual(4.5);
     expect(props['--on-accent']).toBe(onAccentFor('#f5a623'));
+    expect(props['--accent-press']).toBe(pressShadeOf('#f5a623'));
+    expect(props['--titlebar-press']).toBe(titlebarFor('#f5a623').press);
+    expect(props['--on-accent-strong']).toBe(titlebarFor('#f5a623').ink);
   });
 
   it('resolves system from matchMedia', () => {
