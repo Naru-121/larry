@@ -19,7 +19,7 @@ export type RGB = [number, number, number];
 export interface Palette { paper: RGB; ink: RGB; invert: boolean }
 
 /** Dark page and text colours (contrast about 11.5:1, not 21:1). */
-export const DARK: Palette = { paper: [30, 31, 35], ink: [222, 217, 207], invert: true };
+export const DARK: Palette = { paper: [27, 22, 34], ink: [230, 223, 242], invert: true };
 export const SEPIA: Palette = { paper: [244, 236, 216], ink: [60, 47, 32], invert: false };
 
 /** Page background colour for placeholders, so unrendered pages never flash white. */

@@ -95,7 +95,7 @@ pub struct Settings {
 impl Default for Settings {
   fn default() -> Self {
     Self {
-      accent_color: "#f5a623".into(),
+      accent_color: "#a874ff".into(),
       panel_font_size: 14,
       default_dark_mode: 1,
       ai_provider: "openai".into(),
@@ -246,7 +246,7 @@ mod tests {
       }
       let s = Settings::load(&conn).unwrap();
       assert_eq!(s.panel_font_size, 14);
-      assert_eq!(s.accent_color, "#f5a623");
+      assert_eq!(s.accent_color, "#a874ff");
       assert_eq!(s.ai_provider, "openai");
       assert_eq!(s.default_dark_mode, 1);
       assert_eq!(s.keymap, "{}");

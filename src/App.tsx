@@ -83,7 +83,9 @@ function App() {
 
   useEffect(() => {
     if (!settings) return;
-    const accent = /^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(settings.accent_color ?? '') ? settings.accent_color : '#f5a623';
+    // '#f5a623' was 0.1.0's default amber: follow the new violet theme unless a colour was picked
+    const picked = /^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(settings.accent_color ?? '') && settings.accent_color.toLowerCase() !== '#f5a623';
+    const accent = picked ? settings.accent_color : '#a874ff';
     document.documentElement.style.setProperty('--color-accent', accent);
     const size = settings.panel_font_size >= 11 && settings.panel_font_size <= 22 ? settings.panel_font_size : 13;
     document.documentElement.style.fontSize = `${size}px`;

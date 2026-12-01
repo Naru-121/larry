@@ -12,9 +12,9 @@ export const TopBar: React.FC<{ file: AppFile | undefined; onOpen: () => void }>
   const zoomBy = (k: number) => file && update(file.id, { zoom: Math.min(4, Math.max(0.4, Math.round(file.zoom * k * 100) / 100)), fitWidth: false });
 
   return (
-    <header className="flex items-center gap-1.5 px-2 h-[42px] flex-shrink-0 bevel-out" style={{ background: 'linear-gradient(#2a2c32,#222428)' }}>
-      <div className="flex items-center gap-2 pr-2 mr-1 select-none" style={{ borderRight: '1px solid #0a0b0d', boxShadow: '1px 0 0 rgba(255,255,255,.06)' }}>
-        <img src="/larry.png" alt="" className="w-7 h-7" draggable={false} />
+    <header className="flex items-center gap-1.5 px-2 h-[42px] flex-shrink-0 bevel-out" style={{ background: 'linear-gradient(#231a2f,#1a1424)' }}>
+      <div className="flex items-center gap-2 pr-2 mr-1 select-none" style={{ borderRight: '1px solid #050307', boxShadow: '1px 0 0 rgba(255,255,255,.06)' }}>
+        <img src="/larry.webp" alt="" className="w-7 h-7" draggable={false} style={{ filter: 'drop-shadow(0 0 4px rgba(168,116,255,.75))' }} />
         <span className="font-pixel text-[22px] leading-none retro-accent">LARRY</span>
       </div>
       <button className="retro-btn" onClick={onOpen} title="Open a PDF (Ctrl+O)" data-testid="open-button">Open</button>

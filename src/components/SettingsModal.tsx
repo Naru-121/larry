@@ -65,7 +65,7 @@ export const SettingsModal: React.FC = () => {
         onKeyDown={(e) => { if (e.key === 'Escape') close(); }}>
         <div className="retro-titlebar flex items-center"><span className="flex-1">SETTINGS</span><button className="retro-x" onClick={close}>×</button></div>
         <div className="flex">
-          <nav className="w-[130px] p-2 flex flex-col gap-1" style={{ borderRight: '1px solid #0a0b0d', background: '#1b1c20' }}>
+          <nav className="w-[130px] p-2 flex flex-col gap-1" style={{ borderRight: '1px solid #050307', background: '#15101c' }}>
             {(['reading', 'ai', 'keys'] as Section[]).map((s) => (
               <button key={s} className={`retro-btn justify-start ${section === s ? 'on' : ''}`} onClick={() => setSection(s)} data-testid={`settings-${s}`}>
                 {s === 'reading' ? 'Reading' : s === 'ai' ? 'AI' : 'Keys'}
@@ -85,7 +85,7 @@ export const SettingsModal: React.FC = () => {
                 </Field>
                 <Field label="Accent colour">
                   <div className="flex gap-2 items-center">
-                    {['#f5a623', '#39d353', '#4fc3f7', '#ff6b9d', '#c792ea'].map((c) => (
+                    {['#a874ff', '#ff5fa2', '#5ee7c6', '#7aa2ff', '#f5a623'].map((c) => (
                       <button key={c} onClick={() => patch({ accent_color: c })} className="w-7 h-7 bevel-out" style={{ background: c, outline: draft.accent_color === c ? '2px solid #fff' : 'none' }} />
                     ))}
                     <input type="color" value={draft.accent_color} onChange={(e) => patch({ accent_color: e.target.value })} />
@@ -142,7 +142,7 @@ export const SettingsModal: React.FC = () => {
             )}
           </div>
         </div>
-        <div className="flex justify-end gap-2 p-3" style={{ borderTop: '1px solid #0a0b0d' }}>
+        <div className="flex justify-end gap-2 p-3" style={{ borderTop: '1px solid #050307' }}>
           <button className="retro-btn" onClick={close}>Cancel</button>
           <button className="retro-btn retro-btn-accent" onClick={() => void save()} data-testid="save-settings">Save</button>
         </div>

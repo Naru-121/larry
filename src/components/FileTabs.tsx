@@ -27,12 +27,12 @@ export const FileTabs: React.FC<{ onReopen: () => void }> = ({ onReopen }) => {
   );
 
   return (
-    <div className="flex items-end gap-0.5 px-2 pt-1 flex-shrink-0 overflow-x-auto" style={{ background: '#16171b', borderBottom: '1px solid #0a0b0d' }} data-testid="file-tabs">
+    <div className="flex items-end gap-0.5 px-2 pt-1 flex-shrink-0 overflow-x-auto" style={{ background: '#110d17', borderBottom: '1px solid #050307' }} data-testid="file-tabs">
       {files.map((f, i) => {
         const on = f.id === activeId;
         return (
           <div key={f.id} className={`flex items-center gap-2 px-3 h-[26px] text-[12px] cursor-pointer max-w-[240px] ${on ? 'bevel-out' : 'retro-dim'}`}
-            style={{ background: on ? '#23252b' : '#1b1c20', borderRadius: '4px 4px 0 0', borderBottom: on ? '2px solid var(--color-accent)' : '2px solid transparent' }}
+            style={{ background: on ? '#1f1829' : '#15101c', borderRadius: '4px 4px 0 0', borderBottom: on ? '2px solid var(--color-accent)' : '2px solid transparent' }}
             onClick={() => st().setActive(f.id)} onContextMenu={(e) => { e.preventDefault(); setMenu({ id: f.id, x: e.clientX, y: e.clientY }); }}
             title={`${f.path}  (Ctrl+${i + 1})`} data-testid={`file-tab-${i + 1}`}>
             <span className="truncate">{f.name}</span>

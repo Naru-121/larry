@@ -144,7 +144,7 @@ export const OutlinePanel: React.FC = () => {
 
   return (
     <div className="flex flex-col gap-2" data-testid="outline-panel">
-      <div className="flex overflow-hidden text-[11px] sticky top-0 z-10 bevel-out" style={{ background: '#23252b', borderRadius: 3 }}>
+      <div className="flex overflow-hidden text-[11px] sticky top-0 z-10 bevel-out" style={{ background: '#1f1829', borderRadius: 3 }}>
         <button
           className={`flex-1 px-2 py-1 flex items-center justify-center gap-1 ${mode === 'outline' ? 'retro-accent' : 'retro-dim'}`}
           onClick={() => setMode('outline')}

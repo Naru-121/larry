@@ -121,7 +121,7 @@ export const AskPanel: React.FC = () => {
       <div ref={logRef} className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-1" data-testid="chat-log">
         {messages.length === 0 && !busy && <div className="retro-dim text-[12px] p-1">Ask anything about this document. Larry cites pages as clickable [p. N].</div>}
         {messages.map((m, i) => (
-          <div key={i} className={m.role === 'user' ? 'bevel-in p-2 text-[12.5px]' : 'p-2 text-[12.5px]'} style={{ background: m.role === 'user' ? '#15161a' : 'transparent' }} data-testid={`chat-${m.role}`}>
+          <div key={i} className={m.role === 'user' ? 'bevel-in p-2 text-[12.5px]' : 'p-2 text-[12.5px]'} style={{ background: m.role === 'user' ? '#120e19' : 'transparent' }} data-testid={`chat-${m.role}`}>
             <div className="font-pixel text-[15px] retro-dim mb-0.5">{m.role === 'user' ? 'YOU' : 'LARRY'}</div>
             {m.role === 'assistant' ? <AiMarkdown content={m.content} onCite={(p) => useStore.getState().requestPage(p, true)} /> : <div className="whitespace-pre-wrap">{m.content}</div>}
           </div>

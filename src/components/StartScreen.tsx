@@ -20,7 +20,7 @@ export const StartScreen: React.FC<{ onOpen: () => void; onOpenPath: (p: string)
     <div className="flex-1 flex items-center justify-center viewer-well overflow-auto" data-testid="start-screen">
       <div className="w-[560px] max-w-[92vw]">
         <div className="flex items-center gap-5 mb-6">
-          <img src="/larry.png" alt="Larry the cat" className="w-28 h-28 pop-in" draggable={false} style={{ imageRendering: 'auto', filter: 'drop-shadow(4px 4px 0 rgba(0,0,0,.5))' }} />
+          <img src="/larry.webp" alt="Larry the cat" className="w-28 h-28 pop-in" draggable={false} style={{ imageRendering: 'auto', filter: 'drop-shadow(0 0 14px rgba(168,116,255,.45)) drop-shadow(4px 4px 0 rgba(0,0,0,.5))' }} />
           <div>
             <div className="font-pixel text-[64px] leading-[0.8] retro-accent caret">LARRY</div>
             <div className="font-pixel text-[20px] retro-dim mt-2">A LEAN, MEAN PDF-READING MACHINE.</div>
@@ -39,7 +39,7 @@ export const StartScreen: React.FC<{ onOpen: () => void; onOpenPath: (p: string)
               </button>
             ))}
           </div>
-          <div className="p-3 flex items-center gap-3" style={{ borderTop: '1px solid #0a0b0d' }}>
+          <div className="p-3 flex items-center gap-3" style={{ borderTop: '1px solid #050307' }}>
             <button className="retro-btn retro-btn-accent" onClick={onOpen} data-testid="start-open">Open a PDF…</button>
             <span className="retro-dim text-[12px]">or drag one into the window</span>
           </div>

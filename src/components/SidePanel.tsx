@@ -15,12 +15,12 @@ export const SidePanel: React.FC = () => {
   const tab = useStore((s) => s.sidebarTab);
   if (!open) return null;
   return (
-    <aside className="flex flex-col h-full w-[340px] flex-shrink-0 bevel-out" style={{ background: '#1d1f24' }} data-testid="side-panel">
-      <div className="flex gap-0.5 px-2 pt-2" style={{ borderBottom: '1px solid #0a0b0d' }}>
+    <aside className="flex flex-col h-full w-[340px] flex-shrink-0 bevel-out" style={{ background: '#17121f' }} data-testid="side-panel">
+      <div className="flex gap-0.5 px-2 pt-2" style={{ borderBottom: '1px solid #050307' }}>
         {TABS.map((t) => (
           <button key={t.id} onClick={() => useStore.getState().setSidebarTab(t.id)} data-testid={`tab-${t.id}`}
             className={`font-pixel text-[18px] px-3 pt-1 pb-0.5 ${tab === t.id ? 'retro-accent bevel-out' : 'retro-dim'}`}
-            style={{ background: tab === t.id ? '#26282e' : 'transparent', borderRadius: '4px 4px 0 0', borderBottom: tab === t.id ? '2px solid var(--color-accent)' : '2px solid transparent' }}
+            style={{ background: tab === t.id ? '#241b31' : 'transparent', borderRadius: '4px 4px 0 0', borderBottom: tab === t.id ? '2px solid var(--color-accent)' : '2px solid transparent' }}
             title={`${t.label.toLowerCase()} (${t.key})`}>
             {t.label}
           </button>

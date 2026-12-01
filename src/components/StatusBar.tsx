@@ -14,7 +14,7 @@ export const StatusBar: React.FC = () => {
   const label = file?.pageLabels?.[file.page - 1];
 
   return (
-    <footer className="flex items-center gap-4 px-3 h-[26px] flex-shrink-0 font-pixel text-[17px] bevel-in" style={{ background: '#121316', color: '#c9b892' }} data-testid="status-bar">
+    <footer className="flex items-center gap-4 px-3 h-[26px] flex-shrink-0 font-pixel text-[17px] bevel-in" style={{ background: '#0c0911', color: '#c9b6ec' }} data-testid="status-bar">
       <span className="flex items-center gap-2">
         <span className={`led ${reading ? 'busy' : ''}`} />
         <span>{!file ? 'READY' : reading ? 'READING TEXT' : 'READY'}</span>
