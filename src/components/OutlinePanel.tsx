@@ -1,6 +1,6 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
 import { useStore } from '../lib/store';
-import { getActivePdf } from '../lib/pdfRegistry';
+import { useActivePdf } from '../lib/pdfRegistry';
 import {
   freeCanvas, getOutline, readingMode, renderPageCanvas,
   type OutlineItem, type PdfDoc, type ReadingMode,
@@ -59,9 +59,20 @@ const Thumb = memo(function Thumb({ pdf, n, mode, current, onGo }: {
   useEffect(() => {
     const el = buttonRef.current;
     if (!el) return;
-    const io = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting), { rootMargin: '400px 0px' });
+    // Leaving view frees the bitmap (the box keeps its size from aspect-ratio), and the
+    // thumb redraws when it comes back.
+    const io = new IntersectionObserver(([entry]) => {
+      setInView(entry.isIntersecting);
+      if (!entry.isIntersecting) {
+        freeCanvas(canvasRef.current);
+        setDrawn(null);
+      }
+    }, { rootMargin: '600px 0px' });
     io.observe(el);
-    return () => io.disconnect();
+    return () => {
+      io.disconnect();
+      freeCanvas(canvasRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -113,16 +124,17 @@ export const OutlinePanel: React.FC = () => {
   const [q, setQ] = useState('');
   const [outline, setOutline] = useState<OutlineItem[]>([]);
   const [loading, setLoading] = useState(false);
-  const [pdf, setPdf] = useState<PdfDoc | null>(null);
+  // The Viewer loads the document after a tab is shown, so subscribe rather than read once.
+  const active = useActivePdf();
+  const pdf: PdfDoc | null = file && active.fileId === file.id ? active.pdf : null;
 
   useEffect(() => {
-    const active = getActivePdf().pdf;
-    setPdf(active);
     setOutline([]);
-    if (!active) return;
+    setLoading(false);
+    if (!pdf) return;
     let cancelled = false;
     setLoading(true);
-    getOutline(active)
+    getOutline(pdf)
       .then((items) => {
         if (cancelled) return;
         setOutline(items);
@@ -132,7 +144,7 @@ export const OutlinePanel: React.FC = () => {
       .catch(() => { if (!cancelled) { setOutline([]); setMode((m) => m ?? 'thumbnails'); } })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [file?.id, file?.totalPages]);
+  }, [pdf]);
 
   if (!file) {
     return <div className="text-sm text-muted p-1">Open a PDF to see its outline.</div>;
@@ -163,8 +175,9 @@ export const OutlinePanel: React.FC = () => {
 
       {mode === 'outline' && (
         <div data-testid="outline-list">
-          {loading && <div className="text-[11px] text-muted">Reading contents…</div>}
-          {!loading && outline.length === 0 && (
+          {!pdf && <div className="text-[11px] text-muted">Loading contents…</div>}
+          {pdf && loading && <div className="text-[11px] text-muted">Reading contents…</div>}
+          {pdf && !loading && outline.length === 0 && (
             <div className="text-[11px] text-muted">This PDF has no table of contents. Use Pages.</div>
           )}
           {outline.length > 0 && (

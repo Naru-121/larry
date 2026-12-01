@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo } from 'react';
-import { useStore } from './lib/store';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { parseSession, serializeSession, useStore } from './lib/store';
 import {
-  addRecentFile, getRecentPage, getSettings, initialFile, onDragDrop, onOpenFile,
-  openFile, pickPdf, revealInExplorer, saveTextFileAs, setRecentPage,
+  addRecentFile, getRecentPage, getSettings, getUiState, initialFile, onDragDrop, onOpenFile,
+  openFile, pickPdf, revealInExplorer, saveTextFileAs, setRecentPage, setUiState,
 } from './lib/tauri';
-import type { AppFile } from './types';
+import type { AppFile, OpenFileResult, SessionTab } from './types';
 import { Viewer } from './components/Viewer';
 import { TopBar } from './components/TopBar';
-import { SidePanel } from './components/SidePanel';
+import { PanelHost } from './components/PanelHost';
 import { FileTabs } from './components/FileTabs';
 import { StartScreen } from './components/StartScreen';
 import { SettingsModal } from './components/SettingsModal';
@@ -19,6 +20,45 @@ import { CheatSheet } from './components/CheatSheet';
 import { buildCommands } from './keys/commands';
 import { applyOverrides, createKeyHandler } from './keys/keymap';
 import { applyTheme } from './theme/theme';
+import { applyScale } from './theme/scale';
+import { usePanelLayout } from './lib/panelLayout';
+
+/** What a tab keeps and gets back when it is opened again (a session restore or a reopened tab). */
+type Saved = Partial<Pick<AppFile, 'page' | 'view' | 'zoom' | 'fitWidth' | 'darkMode' | 'rotation' | 'viewMode'>>;
+
+const SESSION_KEY = 'session.tabs';
+/** Quiet period before the open tabs are written to ui-state. */
+const SESSION_DEBOUNCE_MS = 600;
+
+/** Opens a file and builds its tab. Saved state wins over the recent-file memory. Throws if the file cannot be read. */
+async function buildFile(path: string, saved?: Saved): Promise<AppFile> {
+  const r: OpenFileResult = await openFile(path);
+  const file: AppFile = {
+    id: crypto.randomUUID(), path, name: r.name, hash: r.hash, size: r.size, page: 1, totalPages: 0,
+    zoom: 1, fitWidth: true, darkMode: useStore.getState().settings?.default_dark_mode ?? 1, rotation: 0,
+    viewMode: 'single', markdown: null, pageMarkdown: {}, pageLabels: null,
+  };
+  if (saved) {
+    if (saved.view) { file.view = saved.view; file.page = saved.view.page; }
+    else if (saved.page && saved.page > 0) file.page = saved.page;
+    if (saved.zoom !== undefined) file.zoom = saved.zoom;
+    if (saved.fitWidth !== undefined) file.fitWidth = saved.fitWidth;
+    if (saved.darkMode !== undefined) file.darkMode = saved.darkMode;
+    if (saved.rotation !== undefined) file.rotation = saved.rotation;
+    if (saved.viewMode !== undefined) file.viewMode = saved.viewMode;
+  } else {
+    try {
+      const restored = await getRecentPage(r.hash);
+      if (restored) {
+        const [page, zoom, dark] = restored;
+        if (page > 0) file.page = page;
+        if (zoom > 0) { file.zoom = zoom; file.fitWidth = false; }
+        if (dark >= 0) file.darkMode = dark;
+      }
+    } catch { /* first open */ }
+  }
+  return file;
+}
 
 function App() {
   const files = useStore((s) => s.files);
@@ -30,30 +70,19 @@ function App() {
   const notify = useStore((s) => s.notify);
   const activeFile = files.find((f) => f.id === activeId);
 
-  const openPath = useCallback(async (path: string) => {
+  /** True once the saved session has been read back; nothing is written before that. */
+  const sessionReady = useRef(false);
+  const lastSaved = useRef<string | null>(null);
+  const saveTimer = useRef<number | null>(null);
+
+  const openPath = useCallback(async (path: string, saved?: Saved) => {
     if (!path) return;
-    const st = useStore.getState();
-    const existing = st.files.find((f) => f.path === path);
-    if (existing) { st.setActive(existing.id); return; }
+    const existing = useStore.getState().files.find((f) => f.path === path);
+    if (existing) { useStore.getState().setActive(existing.id); return; }
     try {
-      const r = await openFile(path);
-      const file: AppFile = {
-        id: r.hash, path, name: r.name, hash: r.hash, size: r.size, page: 1, totalPages: 0,
-        zoom: 1, fitWidth: true, darkMode: st.settings?.default_dark_mode ?? 1, rotation: 0,
-        viewMode: 'single', markdown: null, pageMarkdown: {}, pageLabels: null,
-      };
-      try {
-        const restored = await getRecentPage(r.hash);
-        if (restored) {
-          const [page, zoom, dark] = restored;
-          if (page > 0) file.page = page;
-          if (zoom > 0) { file.zoom = zoom; file.fitWidth = false; }
-          if (dark >= 0) file.darkMode = dark;
-        }
-      } catch { /* first open */ }
-      st.addFile(file);
-      st.requestPage(file.page);
-      addRecentFile(path, r.name, r.hash, file.page, 0, file.darkMode).catch(() => {});
+      const file = await buildFile(path, saved);
+      useStore.getState().addFile(file);
+      addRecentFile(path, file.name, file.hash, file.page, 0, file.darkMode).catch(() => {});
     } catch (err: any) {
       notify(`Larry couldn't open “${path}”: ${err?.message || err}`);
     }
@@ -68,38 +97,99 @@ function App() {
     }
   }, [openPath, notify]);
 
-  // boot: settings, argv file, drag & drop, second-instance opens
+  /** Writes the open tabs to ui-state (skipped when nothing changed since the last write). */
+  const writeSession = useCallback(async (force = false) => {
+    const st = useStore.getState();
+    const json = serializeSession(st.files, st.activeId);
+    if (!force && json === lastSaved.current) return;
+    lastSaved.current = json;
+    try { await setUiState(SESSION_KEY, json); } catch { /* the next change writes again */ }
+  }, []);
+
+  const flushSession = useCallback(async () => {
+    if (saveTimer.current != null) { window.clearTimeout(saveTimer.current); saveTimer.current = null; }
+    if (sessionReady.current) await writeSession(true);
+  }, [writeSession]);
+
+  /** Reopens the saved tabs: the one in front first, the rest behind it. Missing files are dropped. */
+  const restoreSession = useCallback(async (isCancelled: () => boolean) => {
+    let session = parseSession(null);
+    try { session = parseSession(await getUiState(SESSION_KEY)); } catch { /* no session yet */ }
+    if (isCancelled()) return;
+    const tabs = session.tabs;
+    if (!tabs.length) { sessionReady.current = true; return; }
+
+    const openTab = async (t: SessionTab, background: boolean) => {
+      if (isCancelled()) return;
+      const saved: Saved = { view: t.view, zoom: t.zoom, fitWidth: t.fitWidth, darkMode: t.darkMode, rotation: t.rotation, viewMode: t.viewMode };
+      try {
+        const file = await buildFile(t.path, saved);
+        if (isCancelled() || useStore.getState().files.some((f) => f.path === t.path)) return;
+        useStore.getState().addFile(file, { background });
+      } catch { /* moved or deleted since the last run: drop the tab */ }
+    };
+
+    await openTab(tabs[session.active], false);
+    void (async () => {
+      for (let i = 0; i < tabs.length; i++) {
+        if (i !== session.active) await openTab(tabs[i], true);
+        if (isCancelled()) return;
+      }
+      // background tabs were appended as they arrived; put them back in the saved order
+      useStore.getState().sortFiles(tabs.map((t) => t.path));
+      const after = useStore.getState();
+      if (after.activeId == null && after.files[0]) after.setActive(after.files[0].id);
+      sessionReady.current = true;
+      void writeSession();
+    })();
+  }, [writeSession]);
+
+  // boot: settings, drag & drop, second-instance opens, saved session, argv file, close handler
   useEffect(() => {
     let offDrag: (() => void) | null = null;
     let offOpen: (() => void) | null = null;
+    let offClose: (() => void) | null = null;
     let cancelled = false;
     (async () => {
       try { const s = await getSettings(); if (!cancelled) useStore.getState().setSettings(s); } catch { /* defaults */ }
       try { offDrag = await onDragDrop((paths) => paths.forEach((p) => void openPath(p))); } catch { /* unavailable */ }
       try { offOpen = await onOpenFile((p) => void openPath(p)); } catch { /* unavailable */ }
+      await restoreSession(() => cancelled);
       try { const f = await initialFile(); if (f && !cancelled) await openPath(f); } catch { /* none */ }
+      // Tauri waits for this async handler before the window closes, so the tabs are saved first.
+      try {
+        const off = await getCurrentWindow().onCloseRequested(async () => { await flushSession(); });
+        if (cancelled) off(); else offClose = off;
+      } catch { /* not running in Tauri */ }
     })();
-    return () => { cancelled = true; offDrag?.(); offOpen?.(); };
-  }, [openPath]);
+    return () => { cancelled = true; offDrag?.(); offOpen?.(); offClose?.(); };
+  }, [openPath, restoreSession, flushSession]);
 
-  // theme + accent: data-theme on <html> and the accent tokens; follows the OS while the setting is 'system'
+  // save the open tabs (order, active tab, view, zoom, mode) after a 600 ms pause
+  useEffect(() => useStore.subscribe((s, prev) => {
+    if (s.files === prev.files && s.activeId === prev.activeId) return;
+    if (!sessionReady.current) return;
+    if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => { saveTimer.current = null; void writeSession(); }, SESSION_DEBOUNCE_MS);
+  }), [writeSession]);
+
+  // theme + accent: data-theme on <html> and the accent tokens; follows the OS while the setting is 'system'.
+  // The interface size (--ui-scale) is applied in the same place. The PDF zoom is separate.
   useEffect(() => {
     if (!settings) return;
     const accent = settings.accent_color;
     const theme = settings.ui_theme;
     applyTheme(document.documentElement, { accent, theme });
+    applyScale(document.documentElement, settings.ui_scale);
+    // the side panel's stored size is in layout units of the window at this scale: re-fit it to the new size.
+    // Runs here (not in PanelHost) because child effects run first, and the preview never touches the store.
+    usePanelLayout.getState().reclamp();
     if (theme !== 'system' || typeof window.matchMedia !== 'function') return;
     const mq = window.matchMedia('(prefers-color-scheme: light)');
     const onChange = () => applyTheme(document.documentElement, { accent, theme: 'system' });
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
-  }, [settings?.accent_color, settings?.ui_theme]);
-
-  useEffect(() => {
-    if (!settings) return;
-    const size = settings.panel_font_size >= 11 && settings.panel_font_size <= 22 ? settings.panel_font_size : 13;
-    document.documentElement.style.fontSize = `${size}px`;
-  }, [settings?.panel_font_size]);
+  }, [settings?.accent_color, settings?.ui_theme, settings?.ui_scale]);
 
   // remember where you are (debounced)
   useEffect(() => {
@@ -114,15 +204,14 @@ function App() {
   const commands = useMemo(() => applyOverrides(buildCommands({
     openFile: () => void pickAndOpen(),
     reopenClosed: () => {
-      const st = useStore.getState();
-      const path = st.closed[st.closed.length - 1];
-      if (!path) return;
-      useStore.setState({ closed: st.closed.slice(0, -1) });
-      void openPath(path);
+      const f = useStore.getState().popClosed();
+      if (f) void openPath(f.path, f);
     },
     exportMarkdown: async () => {
       const f = useStore.getState().files.find((x) => x.id === useStore.getState().activeId);
       if (!f) return;
+      // checked before the markdown: a file with no text has a markdown value that is empty, not missing
+      if (f.textState === 'empty' || f.textState === 'failed') { notify('This PDF has no text to export.', 'info'); return; }
       if (!f.markdown?.trim()) { notify('Larry is still reading the text. Try again in a moment.', 'info'); return; }
       try {
         const path = await saveTextFileAs(`${f.name.replace(/\.pdf$/i, '')}.md`, f.markdown);
@@ -155,15 +244,19 @@ function App() {
           <>
             {!readMode && <FileTabs onReopen={() => commands.find((c) => c.id === 'tab.reopen')?.run()} />}
             <div className="flex flex-1 min-h-0 overflow-hidden">
+              {!readMode && <PanelHost slot="left" />}
               <Viewer key={activeId} fileId={activeId} />
-              {!readMode && <SidePanel />}
+              {!readMode && <PanelHost slot="right" />}
             </div>
           </>
         ) : (
-          <StartScreen onOpen={() => void pickAndOpen()} onOpenPath={(p) => void openPath(p)} />
+          <div className="ui-chrome flex flex-1 min-h-0 min-w-0">
+            <StartScreen onOpen={() => void pickAndOpen()} onOpenPath={(p) => void openPath(p)} />
+          </div>
         )}
       </div>
       {!readMode && <StatusBar />}
+      {!readMode && activeId && <PanelHost slot="float" />}
       <SettingsModal />
       <GotoPage />
       <CommandPalette open={paletteOpen} onClose={() => useStore.getState().set({ paletteOpen: false })} commands={commands} />

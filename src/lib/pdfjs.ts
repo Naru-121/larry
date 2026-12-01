@@ -29,6 +29,9 @@ export async function loadPdf(data: Uint8Array, password?: string): Promise<Load
     password,
     useSystemFonts: true,
     disableFontFace: false,
+    // No WebAssembly decoders: compiling wasm needs a CSP allowance (wasm-unsafe-eval) that the
+    // strict script-src 'self' does not grant. pdf.js falls back to its JS decoders.
+    useWasm: false,
   });
   try {
     const pdf = await task.promise;

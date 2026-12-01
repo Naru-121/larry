@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { contextOf, lookupWord, posLabel, type Definition } from '../words/dictionary';
 import { useStore } from '../lib/store';
+import { Overlay, clampInWindow } from './Overlay';
 
 interface Props {
   word: string;
@@ -8,6 +9,8 @@ interface Props {
   y: number;
   onClose: () => void;
 }
+
+const CARD_WIDTH = 340;
 
 /** The meaning of the word you clicked, picked to fit the page you are reading. */
 export const DefinitionPopup: React.FC<Props> = ({ word, x, y, onClose }) => {
@@ -35,8 +38,15 @@ export const DefinitionPopup: React.FC<Props> = ({ word, x, y, onClose }) => {
     return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('mousedown', onDown, true); };
   }, [onClose]);
 
-  const left = Math.max(8, Math.min(window.innerWidth - 348, x - 160));
-  const top = y + 230 > window.innerHeight ? Math.max(8, y - 230) : y + 18;
+  // place beside the click, flipped above it when there is no room below, then pulled inside the window.
+  // Measured after every content change (the card grows from "looking it up" to the definition).
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const h = el.getBoundingClientRect().height;
+    const above = y + 18 + h > window.innerHeight;
+    clampInWindow(el, x - 160, above ? y - h - 8 : y + 18);
+  }, [x, y, loading, def]);
 
   const speak = () => {
     try {
@@ -47,33 +57,37 @@ export const DefinitionPopup: React.FC<Props> = ({ word, x, y, onClose }) => {
   };
 
   return (
-    <div ref={box} className="fixed z-50 retro-panel pop-in" style={{ left, top, width: 340 }} data-testid="definition-popup">
-      <div className="retro-titlebar flex items-center gap-2">
-        <span className="flex-1 truncate" data-testid="definition-word">{word.toUpperCase()}</span>
-        <button className="retro-x" title="Say it" onClick={speak}>♪</button>
-        <button className="retro-x" title="Close (Esc)" onClick={onClose}>×</button>
-      </div>
-      <div className="p-3 text-[13px] leading-snug">
-        {loading && <div className="retro-dim font-pixel blink-slow">LOOKING IT UP…</div>}
-        {!loading && !def && <div className="retro-dim">Not in Larry’s dictionary. Try selecting the phrase and pressing <b>Ask</b>.</div>}
-        {def && (
-          <>
-            {def.base !== word.toLowerCase() && <div className="retro-dim text-[11px] mb-1">base form: {def.base}</div>}
-            <div><span className="retro-accent font-pixel mr-2">{posLabel(def.pos) || 'def'}</span>{def.definition}</div>
-            {def.example && <div className="retro-dim italic mt-1">“{def.example}”</div>}
-            {def.others && def.others.length > 0 && (
-              <div className="mt-2 pt-2 retro-divider space-y-1">
-                {def.others.slice(0, 2).map((o, i) => (
-                  <div key={i} className="retro-dim text-[12px]"><span className="mr-1">{posLabel(o.pos)}</span>{o.definition}</div>
-                ))}
-              </div>
+    <Overlay>
+      <div ref={box} className="fixed z-50" style={{ left: x, top: y }} data-testid="definition-popup">
+        <div className="retro-panel pop-in ui-chrome" style={{ width: CARD_WIDTH }}>
+          <div className="retro-titlebar flex items-center gap-2">
+            <span className="flex-1 truncate" data-testid="definition-word">{word.toUpperCase()}</span>
+            <button className="retro-x" title="Say it" onClick={speak}>♪</button>
+            <button className="retro-x" title="Close (Esc)" onClick={onClose}>×</button>
+          </div>
+          <div className="p-3 text-[13px] leading-snug">
+            {loading && <div className="retro-dim font-pixel blink-slow">LOOKING IT UP…</div>}
+            {!loading && !def && <div className="retro-dim">Not in Larry’s dictionary. Try selecting the phrase and pressing <b>Ask</b>.</div>}
+            {def && (
+              <>
+                {def.base !== word.toLowerCase() && <div className="retro-dim text-[11px] mb-1">base form: {def.base}</div>}
+                <div><span className="retro-accent font-pixel mr-2">{posLabel(def.pos) || 'def'}</span>{def.definition}</div>
+                {def.example && <div className="retro-dim italic mt-1">“{def.example}”</div>}
+                {def.others && def.others.length > 0 && (
+                  <div className="mt-2 pt-2 retro-divider space-y-1">
+                    {def.others.slice(0, 2).map((o, i) => (
+                      <div key={i} className="retro-dim text-[12px]"><span className="mr-1">{posLabel(o.pos)}</span>{o.definition}</div>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
-          </>
-        )}
-        <div className="mt-3 flex gap-2">
-          <button className="retro-btn" onClick={() => { useStore.getState().askAbout(`What does "${word}" mean here, on this page?`); onClose(); }}>Ask Larry</button>
+            <div className="mt-3 flex gap-2">
+              <button className="retro-btn" onClick={() => { useStore.getState().askAbout(`What does "${word}" mean here, on this page?`); onClose(); }}>Ask Larry</button>
+            </div>
+          </div>
         </div>
       </div>
-    </div>
+    </Overlay>
   );
 };

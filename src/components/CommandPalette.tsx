@@ -68,19 +68,16 @@ const PaletteBody: FC<Omit<Props, 'open'>> = ({ onClose, commands }) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
+      <div style={{ position: 'fixed', top: '14vh', left: '50%', transform: 'translateX(-50%)' }}>
       <div
-        className="retro-panel"
+        className="ui-chrome retro-panel"
         data-testid="command-palette"
         role="dialog"
         aria-modal="true"
         aria-label="Commands"
         style={{
-          position: 'fixed',
-          top: '14vh',
-          left: '50%',
-          transform: 'translateX(-50%)',
           width: 560,
-          maxWidth: 'calc(100vw - 32px)',
+          maxWidth: 'calc((100vw - 32px) / var(--ui-scale, 1))',
         }}
       >
         <div className="retro-titlebar">COMMANDS</div>
@@ -136,6 +133,7 @@ const PaletteBody: FC<Omit<Props, 'open'>> = ({ onClose, commands }) => {
             </div>
           )}
         </div>
+      </div>
       </div>
     </div>
   );

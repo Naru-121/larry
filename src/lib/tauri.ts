@@ -16,13 +16,9 @@ export async function readPdfBytes(path: string): Promise<Uint8Array> {
   }
 }
 
-export async function saveTextFileAs(suggestedName: string, contents: string): Promise<string | null> {
-  const { save } = await import('@tauri-apps/plugin-dialog');
-  const path = await save({ defaultPath: suggestedName, filters: [{ name: 'Markdown', extensions: ['md'] }, { name: 'Text', extensions: ['txt'] }] });
-  if (!path) return null;
-  await invoke('save_file', { path, contents });
-  return path;
-}
+/** Save dialog and atomic write both run in Rust; the webview only supplies the name and text. */
+export const saveTextFileAs = (suggestedName: string, contents: string) =>
+  invoke<string | null>('save_text_as', { suggestedName, contents, filterName: 'Markdown and text', extensions: ['md', 'txt'] });
 
 export async function pickPdf(): Promise<string | null> {
   const { open } = await import('@tauri-apps/plugin-dialog');
@@ -56,13 +52,14 @@ export const getRecentPage = (fileHash: string) => invoke<[number, number, numbe
 export const setRecentPage = (path: string, hash: string, lastPage: number, lastZoom: number, darkMode: number) =>
   invoke<void>('set_recent_page', { path, hash, lastPage, lastZoom, darkMode });
 
-export const getCredential = (service: string, username: string) => invoke<string | null>('get_credential', { service, username });
+/** Whether a key is stored. The key itself never reaches the webview; Rust reads it for each request. */
+export const hasCredential = (service: string, username: string) => invoke<boolean>('has_credential', { service, username });
 export const setCredential = (service: string, username: string, password: string) => invoke<void>('set_credential', { service, username, password });
 export const deleteCredential = (service: string, username: string) => invoke<void>('delete_credential', { service, username });
 
-export async function aiChatStream(req: AIChatRequest, onToken: (token: string) => void): Promise<string> {
+export async function aiChatStream(req: AIChatRequest, onToken: (token: string) => void, requestId?: string): Promise<string> {
   const { listen } = await import('@tauri-apps/api/event');
-  const id = globalThis.crypto?.randomUUID?.() ?? String(Date.now());
+  const id = requestId ?? globalThis.crypto?.randomUUID?.() ?? String(Date.now());
   const unlisten = await listen<string>(`ai://token/${id}`, (event) => onToken(event.payload));
   try {
     return await invoke<string>('ai_chat_stream', { requestId: id, req });
@@ -72,6 +69,16 @@ export async function aiChatStream(req: AIChatRequest, onToken: (token: string) 
 }
 
 export const aiModels = (provider: string, baseUrl: string, apiKey = '') => invoke<string[]>('ai_models', { provider, baseUrl, apiKey });
+
+/** Stops a streamed answer; Rust closes the connection within about 100 ms. */
+export const aiCancel = (requestId: string) => invoke<void>('ai_cancel', { requestId });
+
+/** Full-screen toggle for the real window (the DOM Fullscreen API does not reach WebView2's window). */
+export async function toggleFullscreen(): Promise<void> {
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  const w = getCurrentWindow();
+  await w.setFullscreen(!(await w.isFullscreen()));
+}
 
 /** Small UI state kept in SQLite (key "ui.<key>"): open-tab session, panel layout. */
 export const getUiState = (key: string) => invoke<string | null>('get_ui_state', { key });

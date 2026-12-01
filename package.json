@@ -10,7 +10,8 @@
     "test": "vitest run",
     "test:app": "node tests/app/smoke.mjs",
     "build:app": "npm run build && cargo build --manifest-path src-tauri/Cargo.toml --release --features tauri/custom-protocol",
-    "lint": "oxlint"
+    "lint": "oxlint",
+    "build:test": "node scripts/build-test.mjs"
   },
   "dependencies": {
     "@fontsource/vt323": "^5.3.0",

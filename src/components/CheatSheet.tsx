@@ -12,7 +12,7 @@ interface Props {
 function groupByGroup(commands: Command[]): [string, Command[]][] {
   const groups = new Map<string, Command[]>();
   for (const cmd of commands) {
-    if (cmd.hidden || cmd.keys.length === 0) continue;
+    if (cmd.hidden || (cmd.keys.length === 0 && !cmd.display)) continue;
     const list = groups.get(cmd.group);
     if (list) list.push(cmd);
     else groups.set(cmd.group, [cmd]);
@@ -45,19 +45,16 @@ export const CheatSheet: FC<Props> = ({ open, onClose, commands }) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
+      <div style={{ position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)' }}>
       <div
-        className="retro-panel"
+        className="ui-chrome retro-panel"
         data-testid="cheat-sheet"
         role="dialog"
         aria-modal="true"
         aria-label="Keyboard shortcuts"
         style={{
-          position: 'fixed',
-          top: '50%',
-          left: '50%',
-          transform: 'translate(-50%, -50%)',
-          width: 'min(920px, 92vw)',
-          maxHeight: '80vh',
+          width: 'min(920px, calc(92vw / var(--ui-scale, 1)))',
+          maxHeight: 'calc(80vh / var(--ui-scale, 1))',
           overflowY: 'auto',
         }}
       >
@@ -91,7 +88,7 @@ export const CheatSheet: FC<Props> = ({ open, onClose, commands }) => {
                   >
                     <span>{cmd.label}</span>
                     <kbd className="retro-kbd" style={{ flexShrink: 0 }}>
-                      {formatKeys(cmd.keys)}
+                      {cmd.display ?? formatKeys(cmd.keys)}
                     </kbd>
                   </div>
                 ))}
@@ -102,6 +99,7 @@ export const CheatSheet: FC<Props> = ({ open, onClose, commands }) => {
             Ctrl+K searches every command · Esc closes · change keys in Settings → Keys
           </div>
         </div>
+      </div>
       </div>
     </div>
   );

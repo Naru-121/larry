@@ -83,51 +83,81 @@ pub fn reveal_in_explorer(path: String) -> Result<(), String> {
   }
 }
 
+/// The only files Larry will read: an existing regular file with a `.pdf` extension.
+/// The path is canonicalized first, so `..` segments and symlinks are judged by
+/// where they actually lead. Returns the canonical path to read from.
+fn ensure_pdf(path: &str) -> Result<PathBuf, String> {
+  const REJECT: &str = "only PDF files can be opened";
+  let real = fs::canonicalize(path).map_err(|_| REJECT.to_string())?;
+  let is_pdf = real.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+  if is_pdf && real.is_file() { Ok(real) } else { Err(REJECT.to_string()) }
+}
+
 pub fn open_file_inner(path: String) -> Result<OpenFileResult, String> {
-  let path_buf = PathBuf::from(&path);
-  if !path_buf.exists() {
-    return Err(format!("file not found: {}", path));
-  }
-  if !path_buf.is_file() {
-    return Err(format!("not a file: {}", path));
-  }
-  let hash = sha256_file(&path_buf)?;
-  let name = path_buf.file_name()
+  let real = ensure_pdf(&path)?;
+  let hash = sha256_file(&real)?;
+  // The name and path returned are the ones the caller gave, so recent files and tabs keep their keys.
+  let name = Path::new(&path)
+    .file_name()
     .and_then(|n| n.to_str())
     .unwrap_or(&path)
     .to_string();
-  let size = path_buf.metadata().map(|m| m.len()).unwrap_or(0);
+  let size = real.metadata().map(|m| m.len()).unwrap_or(0);
   Ok(OpenFileResult { path, name, hash, size })
 }
 
 /// Raw bytes for PDF.js. Used by the frontend as `ArrayBuffer`.
 #[tauri::command]
 pub fn read_pdf_bytes(path: String) -> Result<tauri::ipc::Response, String> {
-  let data = fs::read(Path::new(&path)).map_err(|e| e.to_string())?;
+  let data = fs::read(ensure_pdf(&path)?).map_err(|e| e.to_string())?;
   Ok(tauri::ipc::Response::new(data))
 }
 
 /// Fallback transport if raw IPC responses are unavailable.
 #[tauri::command]
 pub fn read_pdf_bytes_b64(path: String) -> Result<String, String> {
-  let data = fs::read(Path::new(&path)).map_err(|e| e.to_string())?;
+  let data = fs::read(ensure_pdf(&path)?).map_err(|e| e.to_string())?;
   Ok(B64.encode(data))
 }
 
-#[tauri::command]
-pub fn hash_file(path: String) -> Result<String, String> {
-  sha256_file(Path::new(&path))
+/// Writes `contents` to `<path>.tmp`, then renames it over `path`, so a crash or a
+/// full disk never leaves a half-written file behind.
+fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
+  let mut tmp = path.as_os_str().to_owned();
+  tmp.push(".tmp");
+  let tmp = PathBuf::from(tmp);
+  fs::write(&tmp, contents).map_err(|e| e.to_string())?;
+  fs::rename(&tmp, path).map_err(|e| {
+    let _ = fs::remove_file(&tmp);
+    e.to_string()
+  })
 }
 
+/// Native Save dialog opened from Rust, so the webview never chooses the path.
+/// Returns the path written, or `None` if the user cancelled.
 #[tauri::command]
-pub fn save_file(path: String, contents: String) -> Result<(), String> {
-  fs::write(Path::new(&path), contents).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub fn read_text_file(path: String) -> Result<String, String> {
-  let bytes = fs::read(Path::new(&path)).map_err(|e| e.to_string())?;
-  Ok(String::from_utf8_lossy(&bytes).into_owned())
+pub async fn save_text_as(
+  app: tauri::AppHandle,
+  suggested_name: String,
+  contents: String,
+  filter_name: String,
+  extensions: Vec<String>,
+) -> Result<Option<String>, String> {
+  use tauri_plugin_dialog::DialogExt;
+  // The dialog blocks until the user answers, so it must not run on the command thread.
+  let picked = tauri::async_runtime::spawn_blocking(move || {
+    let exts: Vec<&str> = extensions.iter().map(String::as_str).collect();
+    app.dialog().file()
+      .add_filter(filter_name, &exts)
+      .set_file_name(suggested_name)
+      .blocking_save_file()
+  })
+  .await
+  .map_err(|e| e.to_string())?;
+  let Some(picked) = picked else { return Ok(None) };
+  let path = picked.into_path().map_err(|e| e.to_string())?;
+  write_atomic(&path, &contents)?;
+  Ok(Some(path.to_string_lossy().into_owned()))
 }
 
 #[tauri::command]
@@ -188,7 +218,7 @@ pub fn get_settings(db: State<'_, Db>) -> Result<Settings, String> {
 #[tauri::command]
 pub fn set_settings(db: State<'_, Db>, settings: Settings) -> Result<(), String> {
   let conn = db.conn();
-  settings.save(&*conn).map_err(|e| e.to_string())
+  settings.save(&conn).map_err(|e| e.to_string())
 }
 
 // ---------- UI state (`ui.*` rows in the settings table) ----------
@@ -303,14 +333,21 @@ pub fn keyring_service(service: &str) -> String {
   }
 }
 
-#[tauri::command]
-pub fn get_credential(service: String, username: String) -> Result<Option<String>, String> {
-  let entry = keyring::Entry::new(&keyring_service(&service), &username).map_err(|e| e.to_string())?;
+/// Reads a stored secret. Not a command: the secret stays in Rust. The frontend asks
+/// `has_credential` instead, and Rust reads the key itself when it makes a request.
+fn read_credential(service: &str, username: &str) -> Result<Option<String>, String> {
+  let entry = keyring::Entry::new(&keyring_service(service), username).map_err(|e| e.to_string())?;
   match entry.get_password() {
     Ok(p) => Ok(Some(p)),
     Err(keyring::Error::NoEntry) => Ok(None),
     Err(e) => Err(e.to_string()),
   }
+}
+
+/// Whether a secret is stored. The secret itself never leaves Rust.
+#[tauri::command]
+pub fn has_credential(service: String, username: String) -> Result<bool, String> {
+  read_credential(&service, &username).map(|v| v.is_some())
 }
 
 #[tauri::command]
@@ -329,6 +366,18 @@ pub fn delete_credential(service: String, username: String) -> Result<(), String
 }
 
 // ---------- AI ----------
+
+/// Keyring service the AI provider keys are stored under (see `set_credential`).
+const AI_SERVICE: &str = "larry-ai";
+
+/// The key for a provider request. The frontend sends '' and Rust reads the stored key;
+/// a key sent explicitly (one typed in Settings but not saved yet) still wins.
+fn resolve_api_key(provider: &str, api_key: &str) -> Result<String, String> {
+  if !api_key.trim().is_empty() {
+    return Ok(api_key.to_string());
+  }
+  Ok(read_credential(AI_SERVICE, provider)?.unwrap_or_default())
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct AIChatRequest {
@@ -426,7 +475,8 @@ fn extract_content(provider: &str, body: &serde_json::Value) -> Option<String> {
 }
 
 #[tauri::command]
-pub async fn ai_chat(req: AIChatRequest) -> Result<String, String> {
+pub async fn ai_chat(mut req: AIChatRequest) -> Result<String, String> {
+  req.api_key = resolve_api_key(&req.provider, &req.api_key)?;
   let client = ai_client();
   let resp = build_request(&client, &req)?.send().await.map_err(|e| e.to_string())?;
   let status = resp.status();
@@ -440,21 +490,78 @@ pub async fn ai_chat(req: AIChatRequest) -> Result<String, String> {
     .ok_or_else(|| format!("provider response had no content: {}", text.chars().take(300).collect::<String>()))
 }
 
+// ---------- Stopping a reply in progress ----------
+
+/// Request ids the user has stopped. The stream checks this before every chunk.
+static CANCELLED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+  std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+
+fn mark_cancelled(request_id: &str) {
+  if let Ok(mut set) = CANCELLED.lock() {
+    set.insert(request_id.to_string());
+  }
+}
+
+fn is_cancelled(request_id: &str) -> bool {
+  CANCELLED.lock().map(|set| set.contains(request_id)).unwrap_or(false)
+}
+
+fn forget_cancelled(request_id: &str) {
+  if let Ok(mut set) = CANCELLED.lock() {
+    set.remove(request_id);
+  }
+}
+
+/// How often a stop is noticed while a request or stream is waiting on the network.
+const CANCEL_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Awaits `fut`, giving up with `None` once `request_id` is cancelled. The flag is checked
+/// every `CANCEL_POLL`, so a stop closes the connection within that even if the server is silent.
+async fn until_cancelled<F: std::future::Future>(request_id: &str, fut: F) -> Option<F::Output> {
+  let mut fut = std::pin::pin!(fut);
+  loop {
+    match tokio::time::timeout(CANCEL_POLL, fut.as_mut()).await {
+      Ok(out) => return Some(out),
+      Err(_) if is_cancelled(request_id) => return None,
+      Err(_) => {}
+    }
+  }
+}
+
+/// Stop a streaming reply. The stream ends within about 100 ms and returns the text so far.
+#[tauri::command]
+pub fn ai_cancel(request_id: String) {
+  mark_cancelled(&request_id);
+}
+
 /// Stream a reply, emitting `ai://token/<request_id>` events, and return the full text.
+/// If `ai_cancel` was called for this id, returns whatever arrived before the stop.
 #[tauri::command]
 pub async fn ai_chat_stream(
   app: tauri::AppHandle,
   request_id: String,
   req: AIChatRequest,
 ) -> Result<String, String> {
+  let result = stream_chat(&app, &request_id, req).await;
+  forget_cancelled(&request_id);
+  result
+}
+
+async fn stream_chat(app: &tauri::AppHandle, request_id: &str, mut req: AIChatRequest) -> Result<String, String> {
   use tauri::Emitter;
   use futures_util::StreamExt;
 
+  if is_cancelled(request_id) {
+    return Ok(String::new());
+  }
+  req.api_key = resolve_api_key(&req.provider, &req.api_key)?;
   let client = ai_client();
-  let resp = build_request(&client, &req)?.send().await.map_err(|e| e.to_string())?;
+  let sent = until_cancelled(request_id, build_request(&client, &req)?.send()).await;
+  let Some(sent) = sent else { return Ok(String::new()) };
+  let resp = sent.map_err(|e| e.to_string())?;
   let status = resp.status();
   if !status.is_success() {
-    let text = resp.text().await.unwrap_or_default();
+    let text = until_cancelled(request_id, resp.text()).await.and_then(Result::ok).unwrap_or_default();
     return Err(format!("provider returned {}: {}", status, text.chars().take(500).collect::<String>()));
   }
 
@@ -463,11 +570,13 @@ pub async fn ai_chat_stream(
   let mut buf = String::new();
   let mut full = String::new();
 
-  while let Some(chunk) = stream.next().await {
-    let bytes = chunk.map_err(|e| e.to_string())?;
+  while let Some(next) = until_cancelled(request_id, stream.next()).await.flatten() {
+    if is_cancelled(request_id) {
+      break;
+    }
+    let bytes = next.map_err(|e| e.to_string())?;
     buf.push_str(&String::from_utf8_lossy(&bytes));
-    loop {
-      let Some(pos) = buf.find('\n') else { break };
+    while let Some(pos) = buf.find('\n') {
       let line: String = buf.drain(..=pos).collect();
       let line = line.trim();
       if line.is_empty() { continue; }
@@ -493,15 +602,28 @@ pub async fn ai_chat_stream(
     }
   }
   // Some providers omit the final newline.
-  if full.is_empty() && !buf.trim().is_empty() {
-    if let Ok(json) = serde_json::from_str::<serde_json::Value>(buf.trim()) {
-      if let Some(c) = extract_content(&req.provider, &json) {
-        full = c.clone();
-        let _ = app.emit(&event, c);
-      }
-    }
+  if full.is_empty() && !buf.trim().is_empty() && !is_cancelled(request_id)
+    && let Ok(json) = serde_json::from_str::<serde_json::Value>(buf.trim())
+    && let Some(c) = extract_content(&req.provider, &json)
+  {
+    full = c.clone();
+    let _ = app.emit(&event, c);
   }
   Ok(full)
+}
+
+#[cfg(test)]
+mod cancel_tests {
+  use super::*;
+
+  #[test]
+  fn cancel_marks_only_its_request_and_is_forgotten_afterwards() {
+    mark_cancelled("test-cancel-a");
+    assert!(is_cancelled("test-cancel-a"));
+    assert!(!is_cancelled("test-cancel-b"));
+    forget_cancelled("test-cancel-a");
+    assert!(!is_cancelled("test-cancel-a"));
+  }
 }
 
 #[tauri::command]
@@ -512,12 +634,14 @@ pub async fn ai_models(base_url: Option<String>, provider: Option<String>, api_k
     .filter(|b| !b.is_empty())
     .ok_or_else(|| "set a base URL in Settings".to_string())?;
   let url = format!("{}/models", openai_base(&base));
+  let key = resolve_api_key(&provider, api_key.as_deref().unwrap_or(""))?;
   let mut request = ai_client().get(&url);
-  if let Some(key) = api_key.as_deref().filter(|k| !k.trim().is_empty()) {
+  // No key anywhere means no auth header: local endpoints need none.
+  if !key.trim().is_empty() {
     request = if provider == "anthropic" {
-      request.header("x-api-key", key).header("anthropic-version", "2023-06-01")
+      request.header("x-api-key", &key).header("anthropic-version", "2023-06-01")
     } else {
-      request.bearer_auth(key)
+      request.bearer_auth(&key)
     };
   }
   let resp = request.send().await.map_err(|e| e.to_string())?;
@@ -601,7 +725,7 @@ mod tests {
     let pdf = textbook_path().to_string_lossy().to_string();
     // Flags are skipped; the first existing .pdf file is returned.
     assert_eq!(
-      pdf_arg_from(&["app".into(), "--verbose".into(), pdf.clone().into()]),
+      pdf_arg_from(&["app".into(), "--verbose".into(), pdf.clone()]),
       Some(pdf.clone())
     );
     // Only flags → None.
@@ -613,7 +737,7 @@ mod tests {
     );
     // Quoted/spaced path around a real file is trimmed and accepted.
     assert_eq!(
-      pdf_arg_from(&["app".into(), format!("  \"{}\"  ", pdf).into()]),
+      pdf_arg_from(&["app".into(), format!("  \"{}\"  ", pdf)]),
       Some(pdf)
     );
   }
@@ -636,9 +760,11 @@ mod tests {
     let username = "unit-test-user";
     set_credential(service.into(), username.into(), "s3cret".into()).expect("set");
     // A brand-new Entry (as the app creates per call) must see the value.
-    assert_eq!(get_credential(service.into(), username.into()).expect("get"), Some("s3cret".into()));
+    assert_eq!(read_credential(service, username).expect("get"), Some("s3cret".into()));
+    assert_eq!(has_credential(service.into(), username.into()), Ok(true));
     delete_credential(service.into(), username.into()).expect("delete");
-    assert_eq!(get_credential(service.into(), username.into()).expect("get after delete"), None);
+    assert_eq!(read_credential(service, username).expect("get after delete"), None);
+    assert_eq!(has_credential(service.into(), username.into()), Ok(false));
   }
 
   #[test]
@@ -653,11 +779,11 @@ mod tests {
         // record and skip rather than fail the whole suite.
         eprintln!("keyring unavailable (set), skipping credential round-trip: {e}");
       }
-      Ok(()) => match get_credential(service.into(), username.into()) {
+      Ok(()) => match read_credential(service, username) {
         Ok(Some(got)) => {
           assert_eq!(got, secret);
           assert!(delete_credential(service.into(), username.into()).is_ok());
-          let gone = get_credential(service.into(), username.into()).expect("get after delete");
+          let gone = read_credential(service, username).expect("get after delete");
           assert_eq!(gone, None);
         }
         Ok(None) => {
@@ -670,6 +796,67 @@ mod tests {
         }
       },
     }
+  }
+
+  fn scratch_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("larry-{}-{}", tag, std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+  }
+
+  #[test]
+  fn only_existing_pdf_files_can_be_read() {
+    let dir = scratch_dir("guard");
+    let txt = dir.join("note.txt");
+    std::fs::write(&txt, b"plain text").unwrap();
+    let upper = dir.join("LOUD.PDF");
+    std::fs::write(&upper, b"%PDF-1.4").unwrap();
+    let txt_s = txt.to_string_lossy().to_string();
+    let reject = "only PDF files can be opened";
+
+    assert_eq!(ensure_pdf(&txt_s).unwrap_err(), reject);
+    assert_eq!(open_file_inner(txt_s.clone()).err(), Some(reject.to_string()));
+    assert_eq!(read_pdf_bytes(txt_s.clone()).err(), Some(reject.to_string()));
+    assert_eq!(read_pdf_bytes_b64(txt_s).err(), Some(reject.to_string()));
+    assert!(ensure_pdf(&upper.to_string_lossy()).is_ok(), "extension check is case-insensitive");
+    assert!(ensure_pdf(&dir.join("missing.pdf").to_string_lossy()).is_err());
+    assert!(ensure_pdf(&dir.to_string_lossy()).is_err(), "a directory is not a file");
+
+    let textbook = textbook_path().to_string_lossy().to_string();
+    assert!(ensure_pdf(&textbook).is_ok());
+    assert!(open_file_inner(textbook).is_ok());
+    std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  #[test]
+  fn atomic_write_replaces_contents_and_leaves_no_temp_file() {
+    let dir = scratch_dir("atomic");
+    let target = dir.join("out.md");
+    write_atomic(&target, "first").unwrap();
+    write_atomic(&target, "second").unwrap();
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "second");
+    assert!(!dir.join("out.md.tmp").exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  #[test]
+  fn explicit_api_key_is_used_as_sent() {
+    assert_eq!(resolve_api_key("openai", "sk-typed").unwrap(), "sk-typed");
+  }
+
+  #[test]
+  fn stop_ends_a_wait_on_a_silent_server() {
+    let id = "test-stop-silent";
+    let stopper = std::thread::spawn(move || {
+      std::thread::sleep(std::time::Duration::from_millis(200));
+      mark_cancelled(id);
+    });
+    let started = std::time::Instant::now();
+    let out: Option<()> = tauri::async_runtime::block_on(until_cancelled(id, std::future::pending::<()>()));
+    stopper.join().unwrap();
+    assert!(out.is_none());
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    forget_cancelled(id);
   }
 
   #[test]

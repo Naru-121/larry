@@ -12,7 +12,7 @@ export const TopBar: React.FC<{ file: AppFile | undefined; onOpen: () => void }>
   const zoomBy = (k: number) => file && update(file.id, { zoom: Math.min(4, Math.max(0.4, Math.round(file.zoom * k * 100) / 100)), fitWidth: false });
 
   return (
-    <header className="flex items-center gap-1.5 px-2 h-[42px] flex-shrink-0 bevel-out" style={{ background: 'linear-gradient(var(--surface-2), var(--surface-sunk))' }}>
+    <header className="ui-chrome flex items-center gap-1.5 px-2 h-[42px] flex-shrink-0 flex-nowrap overflow-x-auto overflow-y-hidden bevel-out" style={{ background: 'linear-gradient(var(--surface-2), var(--surface-sunk))' }}>
       <div className="flex items-center gap-2 pr-2 mr-1 select-none" style={{ borderRight: '1px solid var(--edge)', boxShadow: '1px 0 0 var(--bevel-hi)' }}>
         <img src="/larry.svg" alt="" className="w-7 h-7" draggable={false} style={{ filter: 'drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 75%, transparent))' }} />
         <span className="font-pixel text-[22px] leading-none retro-accent">LARRY</span>
@@ -34,8 +34,8 @@ export const TopBar: React.FC<{ file: AppFile | undefined; onOpen: () => void }>
       <button className="retro-btn retro-icon" disabled={!file} onClick={() => file && update(file.id, { rotation: (file.rotation + 90) % 360 })} title="Rotate (R)" aria-label="Rotate (R)">⟳</button>
       <span className="flex-1" />
       <button className="retro-btn" disabled={!file} onClick={() => s().set({ searchOpen: true })} title="Find (/ or Ctrl+F)">Find</button>
-      <button className="retro-btn" onClick={() => s().set({ paletteOpen: true })} title="Every command (Ctrl+K)" data-testid="palette-button">
-        Commands <span className="retro-kbd" style={{ fontSize: 14 }}>Ctrl K</span>
+      <button className="retro-btn flex-shrink-0" onClick={() => s().set({ paletteOpen: true })} title="Every command (Ctrl+K)" aria-label="Commands (Ctrl+K)" data-testid="palette-button">
+        <span className="cmd-label">Commands</span> <span className="retro-kbd" style={{ fontSize: 14 }}>Ctrl K</span>
       </button>
       <button className="retro-btn retro-icon" onClick={() => s().set({ cheatOpen: true })} title="Keyboard cheat sheet (?)" aria-label="Keyboard cheat sheet (?)">?</button>
       <button className="retro-btn retro-icon" onClick={() => s().set({ settingsOpen: true })} title="Settings (Ctrl+,)" aria-label="Settings (Ctrl+,)" data-testid="settings-button">⚙</button>

@@ -28,7 +28,7 @@ const fake = http.createServer((req, res) => {
   req.on('data', (d) => { body += d; });
   req.on('end', () => {
     if (req.url.endsWith('/models')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ data: [{ id: 'fake-model' }] })); return; }
-    aiRequests.push({ auth: req.headers.authorization ?? '', body: JSON.parse(body || '{}') });
+    aiRequests.push({ url: req.url, auth: req.headers.authorization ?? '', body: JSON.parse(body || '{}') });
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     const tokens = ['Epistemology ', 'is the study ', 'of knowledge ', '[p. 2]', '.'];
     let i = 0;
@@ -156,10 +156,12 @@ try {
     await page.waitForSelector('[data-testid="tab-menu"]');
     await key('Escape');
     await page.mouse.click(30, 400);
+    const tabs = () => page.locator('[data-testid="file-tabs"] [role="tab"]').count();
+    assert.equal(await tabs(), 2);
     await key('Control+w');
-    await page.waitForFunction(() => !document.querySelector('[data-testid="file-tabs"]'), null, { timeout: 5000 });
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="file-tabs"] [role="tab"]').length === 1, null, { timeout: 5000 });
     await key('Control+Shift+t');
-    await page.waitForSelector('[data-testid="file-tabs"]', { timeout: 10000 });
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="file-tabs"] [role="tab"]').length === 2, null, { timeout: 10000 });
     await key('Control+1');
   });
 
@@ -167,7 +169,8 @@ try {
     await page.click('[data-testid="settings-button"]');
     await page.click('[data-testid="settings-ai"]');
     await page.selectOption('[data-testid="setting-provider"]', 'openai');
-    await page.fill('[data-testid="setting-base-url"]', `http://127.0.0.1:${fake.address().port}/v1`);
+    // a Gemini-style base path: the request must go to <base>/chat/completions, not <base>/v1/…
+    await page.fill('[data-testid="setting-base-url"]', `http://127.0.0.1:${fake.address().port}/v1beta/openai`);
     await page.fill('[data-testid="setting-model"]', 'fake-model');
     await page.fill('[data-testid="setting-api-key"]', 'test-key-123');
     await page.click('[data-testid="save-settings"]');
@@ -178,6 +181,7 @@ try {
     await page.click('[data-testid="chat-send"]');
     await page.waitForFunction(() => /study\s+of knowledge/.test(document.querySelector('[data-testid="chat-log"]')?.textContent ?? ''), null, { timeout: 15000 });
     assert.equal(aiRequests[0]?.auth, 'Bearer test-key-123');
+    assert.equal(aiRequests[0]?.url, '/v1beta/openai/chat/completions');
     assert.ok(/epistemology/i.test(aiRequests[0].body.messages.at(-1).content), 'document context missing');
     await page.locator('[data-testid="chat-log"] .cite').first().click();
     await page.waitForFunction(() => /PG 0*2\//.test(document.querySelector('[data-testid="status-page"]')?.textContent ?? ''), null, { timeout: 5000 });

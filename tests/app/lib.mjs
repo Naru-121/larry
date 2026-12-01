@@ -10,18 +10,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-export const EXE = process.env.LARRY_EXE || path.join(ROOT, 'src-tauri', 'target', 'release', 'larry.exe');
+// The test build (npm run build:test) has its own identity, so an installed Larry can stay open.
+export const EXE = process.env.LARRY_EXE || path.join(ROOT, 'src-tauri', 'target-test', 'release', 'larry.exe');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Any running Lumen would swallow our launch (single-instance plugin). */
 export function assertNotRunning() {
-  for (const name of ['larry.exe', 'Larry.exe']) {
-    const out = execFileSync('tasklist', ['/FI', `IMAGENAME eq ${name}`, '/NH']).toString();
-    if (out.toLowerCase().includes(name.toLowerCase())) {
-      throw new Error(`${name} is already running; close it first (single-instance would swallow the test launch)`);
-    }
-  }
+  // Only another copy of the SAME exe would swallow our launch (single-instance).
+  const ps = `(Get-Process -Name larry -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '${EXE.replace(/'/g, "''")}' }).Count`;
+  const n = Number(execFileSync('powershell.exe', ['-NoProfile', '-Command', ps]).toString().trim() || 0);
+  if (n > 0) throw new Error(`${EXE} is already running; close it first`);
 }
 
 /** A fresh data folder for one test run, inside the project (reports/ is git-ignored). */

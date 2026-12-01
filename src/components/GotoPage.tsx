@@ -22,7 +22,8 @@ export const GotoPage: React.FC = () => {
 
   return (
     <div className="retro-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
-      <div className="retro-panel pop-in absolute left-1/2 top-[22vh] -translate-x-1/2 w-[320px]" data-testid="goto-page">
+      <div className="absolute left-1/2 top-[22vh] -translate-x-1/2">
+      <div className="ui-chrome retro-panel pop-in" style={{ width: 320 }} data-testid="goto-page">
         <div className="retro-titlebar">GO TO PAGE</div>
         <div className="p-3">
           <input autoFocus className="retro-input font-pixel" style={{ fontSize: 22, height: 36 }} value={value}
@@ -32,6 +33,7 @@ export const GotoPage: React.FC = () => {
             data-testid="goto-input" />
           <div className="retro-dim text-[11px] mt-2">Enter to jump · Alt+← comes back here</div>
         </div>
+      </div>
       </div>
     </div>
   );

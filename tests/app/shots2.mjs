@@ -1,0 +1,27 @@
+// Visual review: dark default, light + XL, floating panel. node tests/app/shots2.mjs
+import path from 'node:path';
+import fs from 'node:fs';
+import { launch, resizeWindow, ROOT, waitRendered } from './lib.mjs';
+const OUT = path.join(ROOT, 'reports'); fs.mkdirSync(OUT, { recursive: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const BIG = path.join(ROOT, '..', 'Lumen', 'test-pdfs', 'large', 'audit-textbook-450p.pdf');
+const app = await launch({ pdf: fs.existsSync(BIG) ? BIG : path.join(ROOT, 'test-pdfs', 'textbook.pdf') });
+const p = app.page;
+resizeWindow(app.child.pid, 1366, 768);
+await waitRendered(p, 1, 60000);
+await sleep(1500);
+await p.screenshot({ path: path.join(OUT, 'v3-dark.png') });
+await p.click('[data-testid="settings-button"]');
+await p.click('[data-testid="theme-light"]');
+await p.click('[data-testid="scale-xl"]');
+await sleep(400);
+await p.screenshot({ path: path.join(OUT, 'v3-settings-light-xl.png') });
+await p.click('[data-testid="save-settings"]');
+await sleep(800);
+await p.screenshot({ path: path.join(OUT, 'v3-light-xl.png') });
+await p.click('[data-testid="dock-float"]');
+await p.mouse.click(30, 300);
+await p.keyboard.press('a');
+await sleep(1500);
+await p.screenshot({ path: path.join(OUT, 'v3-light-xl-float.png') });
+await app.close();

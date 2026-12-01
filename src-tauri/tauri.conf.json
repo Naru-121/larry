@@ -24,6 +24,15 @@
     ],
     "security": {
       "csp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' data: blob:",
+        "connect-src": "'self' ipc: http://ipc.localhost",
+        "worker-src": "'self' blob:",
+        "font-src": "'self' data:"
+      },
+      "devCsp": {
         "default-src": "'self' ipc: http://ipc.localhost tauri: asset: http://asset.localhost",
         "script-src": "'self' 'unsafe-inline' 'unsafe-eval' tauri: http://localhost:5173",
         "style-src": "'self' 'unsafe-inline' tauri: http://localhost:5173",

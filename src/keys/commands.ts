@@ -4,6 +4,7 @@
 import type { Command } from './types';
 import { useStore } from '../lib/store';
 import { viewer } from '../viewer/controller';
+import { toggleFullscreen } from '../lib/tauri';
 
 export interface AppActions {
   openFile: () => void;
@@ -33,6 +34,13 @@ const cycleTab = (d: number) => {
   if (files.length < 2) return;
   const i = files.findIndex((f) => f.id === activeId);
   st().setActive(files[(i + d + files.length) % files.length].id);
+};
+/** Moves the active tab one place left (d = -1) or right (d = 1). */
+const moveTab = (d: number) => {
+  const { files, activeId } = st();
+  const i = files.findIndex((f) => f.id === activeId);
+  if (i < 0 || i + d < 0 || i + d >= files.length) return;
+  st().moveFile(i, i + d);
 };
 const tabN = (n: number) => () => {
   const f = st().files[n - 1];
@@ -78,7 +86,7 @@ export function buildCommands(a: AppActions): Command[] {
     { id: 'rotate', label: 'Rotate 90°', group: 'View', keys: ['r'], run: () => { const f = active(); if (f) patch({ rotation: (f.rotation + 90) % 360 }); }, when: doc },
     { id: 'sidebar', label: 'Side panel', group: 'View', keys: ['ctrl+b'], run: () => st().toggleSidebar() },
     { id: 'contents', label: 'Contents', group: 'View', keys: ['t'], run: () => st().setSidebarTab('contents'), when: doc },
-    { id: 'fullscreen', label: 'Full screen', group: 'View', keys: ['f11'], run: () => { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen?.(); } },
+    { id: 'fullscreen', label: 'Full screen', group: 'View', keys: ['f11'], run: () => { void toggleFullscreen().catch(() => {}); } },
 
     // ---- Tabs ----
     { id: 'file.open', label: 'Open PDF…', group: 'Tabs', keys: ['ctrl+o'], run: a.openFile },
@@ -86,8 +94,11 @@ export function buildCommands(a: AppActions): Command[] {
     { id: 'tab.reopen', label: 'Reopen closed tab', group: 'Tabs', keys: ['ctrl+shift+t'], run: a.reopenClosed, when: () => st().closed.length > 0 },
     { id: 'tab.next', label: 'Next tab', group: 'Tabs', keys: ['ctrl+tab'], run: () => cycleTab(1) },
     { id: 'tab.prev', label: 'Previous tab', group: 'Tabs', keys: ['ctrl+shift+tab'], run: () => cycleTab(-1) },
-    { id: 'tab.n', label: 'Go to tab 1–9 (Ctrl+1 … Ctrl+9)', group: 'Tabs', keys: ['ctrl+1'], run: tabN(1) },
+    // Display only: Ctrl+1…9 are bound by tab.1 … tab.9 below, so this entry has no keys of its own.
+    { id: 'tab.n', label: 'Go to tab 1–9 (Ctrl+1…9)', group: 'Tabs', keys: [], display: 'Ctrl+1…9', run: tabN(1) },
     ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ id: `tab.${n}`, label: `Tab ${n}`, group: 'Tabs', keys: [`ctrl+${n}`], run: tabN(n), hidden: true, when: () => st().files.length >= n })),
+    { id: 'tab.moveLeft', label: 'Move tab left', group: 'Tabs', keys: ['ctrl+shift+pageup'], run: () => moveTab(-1), when: doc },
+    { id: 'tab.moveRight', label: 'Move tab right', group: 'Tabs', keys: ['ctrl+shift+pagedown'], run: () => moveTab(1), when: doc },
     { id: 'tab.reveal', label: 'Show file in Explorer', group: 'Tabs', keys: ['ctrl+shift+e'], run: a.revealActive, when: doc },
 
     // ---- AI ----

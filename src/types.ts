@@ -1,7 +1,16 @@
+/** Where a document was read: the page at the top of the viewport and how far into it (frac), plus horizontal scroll (x = scrollLeft / scrollWidth). */
+export interface ViewState {
+  page: number;
+  frac: number;
+  x: number;
+}
+
 export interface AppFile {
+  /** Unique per open tab (a UUID). Two paths with identical content get two ids. */
   id: string;
   path: string;
   name: string;
+  /** Content hash: used for recents and the per-document memory, never as a tab id. */
   hash: string;
   size: number;
   page: number;
@@ -17,6 +26,27 @@ export interface AppFile {
   pageMarkdown: Record<number, string>;
   /** The document's own page labels (i, ii, 1, 2...), when it has them. */
   pageLabels: string[] | null;
+  /** Exact reading position, restored when the tab is shown again. */
+  view?: ViewState;
+  /** Text extraction: pending (or undefined) while it runs, empty when there is almost no text, failed on error. */
+  textState?: 'pending' | 'ready' | 'empty' | 'failed';
+}
+
+/** One tab as stored in the session (ui-state key "session.tabs"). */
+export interface SessionTab {
+  path: string;
+  view?: ViewState;
+  zoom: number;
+  fitWidth: boolean;
+  darkMode: number;
+  rotation: number;
+  viewMode: 'single' | 'double';
+}
+
+export interface Session {
+  tabs: SessionTab[];
+  /** Index into `tabs` of the active tab. */
+  active: number;
 }
 
 export type SidebarTab = 'contents' | 'ask';

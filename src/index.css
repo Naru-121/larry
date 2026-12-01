@@ -78,6 +78,9 @@
   --scroll-thumb-hover: #5a4778;
 
   --ui-font: Tahoma, Verdana, "Segoe UI", sans-serif;
+
+  /* interface size: set inline by applyScale() (src/theme/scale.ts); 1 = Medium */
+  --ui-scale: 1;
 }
 
 [data-theme="light"] {
@@ -156,6 +159,19 @@ html, body, #root {
 #root { display: flex; flex-direction: column; }
 button { font: inherit; color: inherit; }
 
+/*
+ * Interface size. Put .ui-chrome on the outermost chrome element only: zoom compounds through nested
+ * zoomed elements. Never on the PDF viewer or the page elements. Floating popups are positioned by
+ * clientX/Y, so they sit outside the chrome (in #overlay-root) and only their inner box carries this class.
+ */
+.ui-chrome { zoom: var(--ui-scale, 1); }
+
+/* portal target for popups, toasts and menus: unzoomed, above the page, below the modal backdrops */
+#overlay-root { position: fixed; inset: 0; pointer-events: none; z-index: 70; }
+
+/* the toolbar drops the "Commands" word when the window is narrow; the Ctrl K key stays */
+@media (max-width: 1099px) { .cmd-label { display: none; } }
+
 /* Keyboard focus only (mouse clicks do not show the ring). .retro-input drops its outline, so this must win. */
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -173,7 +189,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 
 /* ---- buttons ---- */
 .retro-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex-shrink: 0;
   height: 26px; padding: 0 10px; border-radius: 3px; cursor: pointer;
   background: linear-gradient(var(--btn-top), var(--btn-bottom));
   border: 1px solid var(--edge);

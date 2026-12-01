@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { SearchHit } from '../types';
-import { useStore } from '../lib/store';
+import type { SearchHit, ViewState } from '../types';
+import { pageRequestFor, useStore } from '../lib/store';
 import { readPdfBytes } from '../lib/tauri';
 import { getPageText, loadPdf, readingMode, type PdfDoc } from '../lib/pdfjs';
 import { PageView } from './PageView';
 import { SearchBar } from './SearchBar';
 import { DefinitionPopup } from './DefinitionPopup';
+import { Overlay, clampInWindow } from './Overlay';
 import { convertToMarkdown } from '../pdf2md/converter';
 import { findHits } from '../viewer/search';
 import { setActivePdf } from '../lib/pdfRegistry';
@@ -33,7 +34,8 @@ const idle = (fn: () => void, timeout = 400): (() => void) => {
 
 export const Viewer: React.FC<{ fileId: string }> = ({ fileId }) => {
   const file = useStore((s) => s.files.find((f) => f.id === fileId));
-  const pageRequest = useStore((s) => s.pageRequest);
+  // only a request aimed at this document (a stale one for another tab is ignored)
+  const pageRequest = useStore((s) => pageRequestFor(s, fileId));
   const searchOpen = useStore((s) => s.searchOpen);
   const readMode = useStore((s) => s.readMode);
   const updateFile = useStore((s) => s.updateFile);
@@ -47,6 +49,10 @@ export const Viewer: React.FC<{ fileId: string }> = ({ fileId }) => {
   const anchorRef = useRef<Anchor | null>(null);
   const initialScrolled = useRef(false);
   const currentRef = useRef(file?.page || 1);
+  /** Latest reading position (kept current on scroll; written to the tab on a throttle and on unmount). */
+  const viewRef = useRef<ViewState | null>(null);
+  const viewTimer = useRef<number | null>(null);
+  const bubbleRef = useRef<HTMLDivElement>(null);
 
   const [pdf, setPdf] = useState<PdfDoc | null>(null);
   const [baseSizes, setBaseSizes] = useState<{ def: Size; map: Map<number, Size> } | null>(null);
@@ -101,7 +107,10 @@ export const Viewer: React.FC<{ fileId: string }> = ({ fileId }) => {
       } catch (err: any) {
         if (cancelled) return;
         if (err?.name === 'PdfPasswordError') setPasswordError(err.message || 'This PDF is password protected.');
-        else setFileError(err?.message || 'Could not open this PDF.');
+        else {
+          setFileError(err?.message || 'Could not open this PDF.');
+          updateFile(file.id, { textState: 'failed' });
+        }
       }
     })();
     return () => { cancelled = true; };
@@ -184,7 +193,13 @@ export const Viewer: React.FC<{ fileId: string }> = ({ fileId }) => {
     if (!el || !layout) return;
     if (!initialScrolled.current) {
       initialScrolled.current = true;
-      el.scrollTop = scrollForPage(layout, file?.page || 1);
+      const saved = useStore.getState().files.find((f) => f.id === fileId)?.view;
+      if (saved) {
+        el.scrollTop = scrollForAnchor(layout, saved);
+        el.scrollLeft = saved.x * el.scrollWidth;
+      } else {
+        el.scrollTop = scrollForPage(layout, file?.page || 1);
+      }
     } else if (anchorRef.current) el.scrollTop = scrollForAnchor(layout, anchorRef.current);
     updateWindows();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -213,6 +228,7 @@ export const Viewer: React.FC<{ fileId: string }> = ({ fileId }) => {
   const fileIdSafe = file?.id;
   const hasMarkdown = file?.markdown != null;
   useEffect(() => {
+    if (hasMarkdown) return; // already converted: a tab switch must not redo it
     if (!pdf || !fileIdSafe || !firstPainted) return;
     let cancelled = false;
     const cancelIdle = idle(async () => {
@@ -221,13 +237,16 @@ export const Viewer: React.FC<{ fileId: string }> = ({ fileId }) => {
         if (cancelled) return;
         const pageMarkdown: Record<number, string> = {};
         result.pages.forEach((p) => { pageMarkdown[p.page] = p.markdown; });
-        updateFile(fileIdSafe, { markdown: result.fullMarkdown, pageMarkdown });
+        // under 20 non-space characters: a scanned or image-only PDF, which is a result, not a reading in progress
+        const chars = result.fullMarkdown.replace(/\s/g, '').length;
+        updateFile(fileIdSafe, { markdown: result.fullMarkdown, pageMarkdown, textState: chars < 20 ? 'empty' : 'ready' });
       } catch (err) {
         console.warn('markdown conversion failed', err);
+        if (!cancelled) updateFile(fileIdSafe, { textState: 'failed' });
       }
     }, 1500);
     return () => { cancelled = true; cancelIdle(); };
-  }, [pdf, fileIdSafe, firstPainted, updateFile]);
+  }, [pdf, fileIdSafe, firstPainted, hasMarkdown, updateFile]);
 
   // until whole-document text exists, give the AI and the definitions the pages being read
   useEffect(() => {
@@ -282,7 +301,7 @@ export const Viewer: React.FC<{ fileId: string }> = ({ fileId }) => {
   // ---------- search ----------
   useEffect(() => { if (!searchOpen) { setQuery(''); setHits([]); } }, [searchOpen]);
   useEffect(() => {
-    if (!query.trim()) { setHits([]); setHitIndex(0); return; }
+    if (!query.trim()) { setHits([]); setHitIndex(0); setSearching(false); return; }
     let cancelled = false;
     setSearching(true);
     const timer = setTimeout(async () => {
@@ -324,17 +343,64 @@ export const Viewer: React.FC<{ fileId: string }> = ({ fileId }) => {
   }, [gotoPage, pdf, jumpHit, hitIndex]);
 
   // ---------- click a word: its meaning; select text: a small bubble ----------
+  // the selection bubble sits above the selection; pulled inside the window once its size is known
+  useLayoutEffect(() => {
+    const el = bubbleRef.current;
+    if (el && bubble) clampInWindow(el, bubble.x - 110, bubble.y - 46);
+  }, [bubble]);
+
   const onWord = useCallback((word: string, x: number, y: number) => { setBubble(null); setPopup({ word, x, y }); }, []);
   const onSelectText = useCallback((text: string, x: number, y: number) => { setPopup(null); setBubble({ text, x, y }); }, []);
+
+  /** Reads the current position into viewRef (no store write). */
+  const recordView = useCallback(() => {
+    const el = scrollRef.current;
+    const a = anchorRef.current;
+    if (!el || !a) return;
+    viewRef.current = { page: a.page, frac: a.frac, x: el.scrollWidth ? el.scrollLeft / el.scrollWidth : 0 };
+  }, []);
+
+  /** Writes the recorded position to this tab, if it changed. */
+  const commitView = useCallback(() => {
+    const v = viewRef.current;
+    if (!v) return;
+    const st = useStore.getState();
+    const open = st.files.find((f) => f.id === fileId);
+    if (!open) {
+      // the tab was closed just before this viewer unmounted: keep its snapshot's place current for Ctrl+Shift+T
+      if (st.closed.some((c) => c.id === fileId)) {
+        useStore.setState({ closed: st.closed.map((c) => (c.id === fileId ? { ...c, view: v } : c)) });
+      }
+      return;
+    }
+    const saved = open.view;
+    if (saved && saved.page === v.page && Math.abs(saved.frac - v.frac) < 0.001 && Math.abs(saved.x - v.x) < 0.001) return;
+    st.updateFile(fileId, { view: v });
+  }, [fileId]);
 
   const onScroll = () => {
     if (scrollRaf.current != null) return;
     scrollRaf.current = requestAnimationFrame(() => {
       scrollRaf.current = null;
       updateWindows();
+      recordView();
+      // throttled: at most one tab write every 300 ms while scrolling
+      if (viewTimer.current == null) {
+        viewTimer.current = window.setTimeout(() => {
+          viewTimer.current = null;
+          commitView();
+        }, 300);
+      }
     });
     if (bubble) setBubble(null);
   };
+
+  // leaving the tab (switch, close, quit of this viewer): save the exact place
+  useEffect(() => () => {
+    if (viewTimer.current != null) window.clearTimeout(viewTimer.current);
+    viewTimer.current = null;
+    commitView();
+  }, [commitView]);
 
   const activeQuery = searchOpen ? query : '';
   const activeHit = hits[hitIndex];
@@ -396,11 +462,15 @@ export const Viewer: React.FC<{ fileId: string }> = ({ fileId }) => {
       </div>
 
       {bubble && !readMode && (
-        <div className="fixed z-50 retro-bubble" style={{ left: Math.min(window.innerWidth - 230, Math.max(8, bubble.x - 110)), top: Math.max(8, bubble.y - 46) }} data-testid="selection-bubble">
-          <button className="retro-btn" onClick={() => { const w = bubble.text.match(/[A-Za-z][A-Za-z'-]*/)?.[0]; if (w) setPopup({ word: w, x: bubble.x, y: bubble.y }); setBubble(null); }}>Define</button>
-          <button className="retro-btn" onClick={() => { useStore.getState().askAbout(`Explain this passage:\n\n"${bubble.text}"`); setBubble(null); }}>Ask</button>
-          <button className="retro-btn" onClick={() => { void navigator.clipboard?.writeText(bubble.text); notify('Copied', 'info'); setBubble(null); }}>Copy</button>
-        </div>
+        <Overlay>
+          <div ref={bubbleRef} className="fixed z-50" style={{ left: bubble.x - 110, top: bubble.y - 46 }}>
+            <div className="retro-bubble ui-chrome" data-testid="selection-bubble">
+              <button className="retro-btn" onClick={() => { const w = bubble.text.match(/[A-Za-z][A-Za-z'-]*/)?.[0]; if (w) setPopup({ word: w, x: bubble.x, y: bubble.y }); setBubble(null); }}>Define</button>
+              <button className="retro-btn" onClick={() => { useStore.getState().askAbout(`Explain this passage:\n\n"${bubble.text}"`); setBubble(null); }}>Ask</button>
+              <button className="retro-btn" onClick={() => { void navigator.clipboard?.writeText(bubble.text); notify('Copied', 'info'); setBubble(null); }}>Copy</button>
+            </div>
+          </div>
+        </Overlay>
       )}
 
       {popup && <DefinitionPopup word={popup.word} x={popup.x} y={popup.y} onClose={() => setPopup(null)} />}

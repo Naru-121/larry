@@ -18,6 +18,8 @@ export interface Command {
   run: () => void;
   /** Keys work, but the command is not listed in the palette or the cheat sheet. */
   hidden?: boolean;
+  /** Text shown instead of the formatted keys, for commands whose keys are not one binding (e.g. "Ctrl+1…9"). Keys stay empty so the handler never matches them. */
+  display?: string;
   /** When present and false, the command is hidden from the palette and its keys do nothing. */
   when?: () => boolean;
 }
