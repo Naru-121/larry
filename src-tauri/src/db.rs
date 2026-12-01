@@ -18,11 +18,10 @@ pub fn data_db_path(env_override: Option<String>, exe_dir: Option<PathBuf>, data
   if let Some(custom) = env_override.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
     return Some(PathBuf::from(custom).join("larry.db"));
   }
-  if let Some(dir) = exe_dir {
-    if dir.join("portable.txt").is_file() {
+  if let Some(dir) = exe_dir
+    && dir.join("portable.txt").is_file() {
       return Some(dir.join("LarryData").join("larry.db"));
     }
-  }
   data_dir.map(|d| d.join("Larry").join("larry.db"))
 }
 
@@ -44,11 +43,10 @@ impl Db {
   /// Open (or create) a database at an arbitrary path, used by tests so they
   /// never touch the real user data directory.
   pub fn open_at(path: &Path) -> Result<Self, String> {
-    if let Some(parent) = path.parent() {
-      if !parent.as_os_str().is_empty() {
+    if let Some(parent) = path.parent()
+      && !parent.as_os_str().is_empty() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
       }
-    }
     let conn = Connection::open(path).map_err(|e| e.to_string())?;
     Self::migrate(&conn)?;
     Ok(Db(Arc::new(Mutex::new(conn))))

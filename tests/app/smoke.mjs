@@ -19,7 +19,6 @@ async function check(name, fn) {
   }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const statusPage = (page) => page.evaluate(() => Number(document.querySelector('[data-testid="status-page"]')?.textContent.match(/PG 0*(\d+)/)?.[1] ?? 0));
 
 // a local OpenAI-compatible provider that streams a canned answer
 const aiRequests = [];

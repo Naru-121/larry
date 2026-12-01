@@ -19,7 +19,6 @@ async function check(name, fn) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const dataDir = newDataDir('features');
-const pageNo = (page) => page.evaluate(() => Number(document.querySelector('[data-testid="status-page"]')?.textContent.match(/(\d+)\s*\/|PG\s*0*(\d+)/)?.slice(1).find(Boolean) ?? 0));
 const tabNames = (page) => page.$$eval('[data-testid="file-tabs"] [role="tab"]', (els) => els.map((e) => e.textContent.replace(/×/g, '').trim()));
 
 let app = await launch({ pdf: path.join(ROOT, 'test-pdfs', 'textbook.pdf'), dataDir });
