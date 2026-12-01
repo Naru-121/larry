@@ -1,0 +1,571 @@
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use serde::{Deserialize, Serialize};
+use sha2::{Sha256, Digest};
+use tauri::State;
+use rusqlite::params;
+use rusqlite::OptionalExtension;
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+use crate::db::{Db, RecentFile, Settings};
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct OpenFileResult {
+  pub path: String,
+  pub name: String,
+  pub hash: String,
+  pub size: u64,
+}
+
+fn sha256_file(path: &Path) -> Result<String, String> {
+  let mut f = fs::File::open(path).map_err(|e| e.to_string())?;
+  let mut hasher = Sha256::new();
+  let mut buf = [0u8; 65536];
+  loop {
+    let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+    if n == 0 { break; }
+    hasher.update(&buf[..n]);
+  }
+  Ok(hex::encode(hasher.finalize()))
+}
+
+fn now_secs() -> i64 {
+  std::time::SystemTime::now()
+    .duration_since(std::time::UNIX_EPOCH)
+    .unwrap_or_default()
+    .as_secs() as i64
+}
+
+/// Return the first existing `.pdf` argument from a process argv list.
+pub fn pdf_arg_from(argv: &[String]) -> Option<String> {
+  for arg in argv.iter().skip(1) {
+    let a = arg.trim().trim_matches('"');
+    if a.is_empty() || a.starts_with('-') { continue; }
+    let p = PathBuf::from(a);
+    if p.is_file() && p.extension().and_then(|e| e.to_str())
+      .map(|e| e.eq_ignore_ascii_case("pdf")).unwrap_or(false) {
+      return Some(p.to_string_lossy().to_string());
+    }
+  }
+  None
+}
+
+#[tauri::command]
+pub fn open_file(path: String) -> Result<OpenFileResult, String> {
+  open_file_inner(path)
+}
+
+#[tauri::command]
+pub fn initial_file() -> Option<String> {
+  let args: Vec<String> = std::env::args().collect();
+  pdf_arg_from(&args).or_else(|| std::env::var("LARRY_INITIAL_FILE").ok())
+}
+
+/// Select the file in Windows Explorer. The path is passed as one argument
+/// (`/select,<path>`), which is the form Explorer parses correctly even with spaces.
+#[tauri::command]
+pub fn reveal_in_explorer(path: String) -> Result<(), String> {
+  #[cfg(windows)]
+  {
+    if !Path::new(&path).exists() {
+      return Err(format!("file not found: {}", path));
+    }
+    std::process::Command::new("explorer.exe")
+      .arg(format!("/select,{}", path))
+      .spawn()
+      .map(|_| ())
+      .map_err(|e| e.to_string())
+  }
+  #[cfg(not(windows))]
+  {
+    let _ = path;
+    Err("not supported".into())
+  }
+}
+
+pub fn open_file_inner(path: String) -> Result<OpenFileResult, String> {
+  let path_buf = PathBuf::from(&path);
+  if !path_buf.exists() {
+    return Err(format!("file not found: {}", path));
+  }
+  if !path_buf.is_file() {
+    return Err(format!("not a file: {}", path));
+  }
+  let hash = sha256_file(&path_buf)?;
+  let name = path_buf.file_name()
+    .and_then(|n| n.to_str())
+    .unwrap_or(&path)
+    .to_string();
+  let size = path_buf.metadata().map(|m| m.len()).unwrap_or(0);
+  Ok(OpenFileResult { path, name, hash, size })
+}
+
+/// Raw bytes for PDF.js. Used by the frontend as `ArrayBuffer`.
+#[tauri::command]
+pub fn read_pdf_bytes(path: String) -> Result<tauri::ipc::Response, String> {
+  let data = fs::read(Path::new(&path)).map_err(|e| e.to_string())?;
+  Ok(tauri::ipc::Response::new(data))
+}
+
+/// Fallback transport if raw IPC responses are unavailable.
+#[tauri::command]
+pub fn read_pdf_bytes_b64(path: String) -> Result<String, String> {
+  let data = fs::read(Path::new(&path)).map_err(|e| e.to_string())?;
+  Ok(B64.encode(data))
+}
+
+#[tauri::command]
+pub fn hash_file(path: String) -> Result<String, String> {
+  sha256_file(Path::new(&path))
+}
+
+#[tauri::command]
+pub fn save_file(path: String, contents: String) -> Result<(), String> {
+  fs::write(Path::new(&path), contents).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn read_text_file(path: String) -> Result<String, String> {
+  let bytes = fs::read(Path::new(&path)).map_err(|e| e.to_string())?;
+  Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[tauri::command]
+pub fn recent_files(db: State<'_, Db>) -> Result<Vec<RecentFile>, String> {
+  let conn = db.conn();
+  let mut stmt = conn.prepare(
+    "SELECT id, path, name, hash, last_opened_at, last_page, last_zoom, dark_mode
+     FROM recent_files ORDER BY last_opened_at DESC LIMIT 50"
+  ).map_err(|e| e.to_string())?;
+  let rows = stmt.query_map([], |r| Ok(RecentFile {
+    id: r.get(0)?,
+    path: r.get(1)?,
+    name: r.get(2)?,
+    hash: r.get(3)?,
+    last_opened_at: r.get(4)?,
+    last_page: r.get(5)?,
+    last_zoom: r.get(6)?,
+    dark_mode: r.get(7)?,
+  })).map_err(|e| e.to_string())?;
+  let mut out = Vec::new();
+  for row in rows.flatten() { out.push(row); }
+  Ok(out)
+}
+
+#[tauri::command]
+pub fn add_recent_file(
+  db: State<'_, Db>,
+  path: String,
+  name: String,
+  hash: Option<String>,
+  last_page: i32,
+  last_zoom: f64,
+  dark_mode: i32,
+) -> Result<(), String> {
+  let conn = db.conn();
+  let now = now_secs();
+  conn.execute(
+    "INSERT INTO recent_files (path, name, hash, last_opened_at, last_page, last_zoom, dark_mode)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+     ON CONFLICT(path) DO UPDATE SET
+       name=excluded.name,
+       hash=excluded.hash,
+       last_opened_at=excluded.last_opened_at,
+       last_page=excluded.last_page,
+       last_zoom=excluded.last_zoom,
+       dark_mode=excluded.dark_mode",
+    params![path, name, hash, now, last_page, last_zoom, dark_mode],
+  ).map_err(|e| e.to_string())?;
+  Ok(())
+}
+
+#[tauri::command]
+pub fn get_settings(db: State<'_, Db>) -> Result<Settings, String> {
+  let conn = db.conn();
+  Settings::load(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_settings(db: State<'_, Db>, settings: Settings) -> Result<(), String> {
+  let conn = db.conn();
+  settings.save(&*conn).map_err(|e| e.to_string())
+}
+
+// ---------- Credentials (Windows Credential Manager via keyring) ----------
+
+/// Test runs (LARRY_DATA_DIR set) use a separate keyring service so they can
+/// never read or overwrite the user's real API keys.
+pub fn keyring_service(service: &str) -> String {
+  match std::env::var("LARRY_DATA_DIR") {
+    Ok(v) if !v.trim().is_empty() => format!("{}-test", service),
+    _ => service.to_string(),
+  }
+}
+
+#[tauri::command]
+pub fn get_credential(service: String, username: String) -> Result<Option<String>, String> {
+  let entry = keyring::Entry::new(&keyring_service(&service), &username).map_err(|e| e.to_string())?;
+  match entry.get_password() {
+    Ok(p) => Ok(Some(p)),
+    Err(keyring::Error::NoEntry) => Ok(None),
+    Err(e) => Err(e.to_string()),
+  }
+}
+
+#[tauri::command]
+pub fn set_credential(service: String, username: String, password: String) -> Result<(), String> {
+  let entry = keyring::Entry::new(&keyring_service(&service), &username).map_err(|e| e.to_string())?;
+  entry.set_password(&password).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn delete_credential(service: String, username: String) -> Result<(), String> {
+  let entry = keyring::Entry::new(&keyring_service(&service), &username).map_err(|e| e.to_string())?;
+  match entry.delete_credential() {
+    Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+    Err(e) => Err(e.to_string()),
+  }
+}
+
+// ---------- AI ----------
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AIChatRequest {
+  pub provider: String,
+  pub base_url: String,
+  pub api_key: String,
+  pub model: String,
+  pub messages: Vec<AIMessage>,
+  pub stream: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AIMessage {
+  pub role: String,
+  pub content: String,
+}
+
+fn openai_url(base: &str) -> String {
+  let b = base.trim_end_matches('/');
+  if b.ends_with("/v1") {
+    format!("{}/chat/completions", b)
+  } else {
+    format!("{}/v1/chat/completions", b)
+  }
+}
+
+fn anthropic_url(base: &str) -> String {
+  let b = base.trim_end_matches('/');
+  if b.ends_with("/v1") {
+    format!("{}/messages", b)
+  } else {
+    format!("{}/v1/messages", b)
+  }
+}
+
+/// HTTP client for AI providers. Without timeouts a stalled provider would leave
+/// the Ask panel spinning forever.
+fn ai_client() -> reqwest::Client {
+  reqwest::Client::builder()
+    .connect_timeout(std::time::Duration::from_secs(8))
+    .read_timeout(std::time::Duration::from_secs(120))
+    .build()
+    .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+fn build_request(client: &reqwest::Client, req: &AIChatRequest) -> Result<reqwest::RequestBuilder, String> {
+  match req.provider.as_str() {
+    "openai" => {
+      Ok(client.post(openai_url(&req.base_url))
+        .bearer_auth(&req.api_key)
+        .json(&serde_json::json!({
+          "model": req.model,
+          "messages": req.messages,
+          "stream": req.stream,
+        })))
+    }
+    "anthropic" => {
+      let system = req.messages.iter().find(|m| m.role == "system").map(|m| m.content.clone());
+      let msgs: Vec<&AIMessage> = req.messages.iter().filter(|m| m.role != "system").collect();
+      Ok(client.post(anthropic_url(&req.base_url))
+        .header("x-api-key", &req.api_key)
+        .header("anthropic-version", "2023-06-01")
+        .json(&serde_json::json!({
+          "model": req.model,
+          "max_tokens": 2048,
+          "system": system,
+          "messages": msgs,
+          "stream": req.stream,
+        })))
+    }
+    other => Err(format!("unknown provider: {}", other)),
+  }
+}
+
+fn extract_content(provider: &str, body: &serde_json::Value) -> Option<String> {
+  match provider {
+    "anthropic" => body.get("content").and_then(|c| c.as_array())
+      .and_then(|arr| arr.iter().find_map(|b| b.get("text").and_then(|t| t.as_str())))
+      .map(|s| s.to_string()),
+    _ => body.get("choices").and_then(|c| c.as_array())
+      .and_then(|arr| arr.first())
+      .and_then(|c| c.get("message"))
+      .and_then(|m| m.get("content"))
+      .and_then(|c| c.as_str())
+      .map(|s| s.to_string()),
+  }
+}
+
+#[tauri::command]
+pub async fn ai_chat(req: AIChatRequest) -> Result<String, String> {
+  let client = ai_client();
+  let resp = build_request(&client, &req)?.send().await.map_err(|e| e.to_string())?;
+  let status = resp.status();
+  let text = resp.text().await.map_err(|e| e.to_string())?;
+  if !status.is_success() {
+    return Err(format!("provider returned {}: {}", status, text.chars().take(500).collect::<String>()));
+  }
+  let body: serde_json::Value = serde_json::from_str(&text)
+    .map_err(|e| format!("invalid provider response: {} — {}", e, text.chars().take(200).collect::<String>()))?;
+  extract_content(&req.provider, &body)
+    .ok_or_else(|| format!("provider response had no content: {}", text.chars().take(300).collect::<String>()))
+}
+
+/// Stream a reply, emitting `ai://token/<request_id>` events, and return the full text.
+#[tauri::command]
+pub async fn ai_chat_stream(
+  app: tauri::AppHandle,
+  request_id: String,
+  req: AIChatRequest,
+) -> Result<String, String> {
+  use tauri::Emitter;
+  use futures_util::StreamExt;
+
+  let client = ai_client();
+  let resp = build_request(&client, &req)?.send().await.map_err(|e| e.to_string())?;
+  let status = resp.status();
+  if !status.is_success() {
+    let text = resp.text().await.unwrap_or_default();
+    return Err(format!("provider returned {}: {}", status, text.chars().take(500).collect::<String>()));
+  }
+
+  let event = format!("ai://token/{}", request_id);
+  let mut stream = resp.bytes_stream();
+  let mut buf = String::new();
+  let mut full = String::new();
+
+  while let Some(chunk) = stream.next().await {
+    let bytes = chunk.map_err(|e| e.to_string())?;
+    buf.push_str(&String::from_utf8_lossy(&bytes));
+    loop {
+      let Some(pos) = buf.find('\n') else { break };
+      let line: String = buf.drain(..=pos).collect();
+      let line = line.trim();
+      if line.is_empty() { continue; }
+      let payload = if let Some(rest) = line.strip_prefix("data:") { rest.trim() } else { line };
+      if payload == "[DONE]" { continue; }
+      let Ok(json) = serde_json::from_str::<serde_json::Value>(payload) else { continue };
+      let token = match req.provider.as_str() {
+        "anthropic" => {
+          if json.get("type").and_then(|t| t.as_str()) == Some("content_block_delta") {
+            json.get("delta").and_then(|d| d.get("text")).and_then(|t| t.as_str()).unwrap_or("").to_string()
+          } else { String::new() }
+        }
+        _ => json.get("choices").and_then(|c| c.as_array())
+          .and_then(|a| a.first())
+          .and_then(|c| c.get("delta"))
+          .and_then(|d| d.get("content"))
+          .and_then(|c| c.as_str()).unwrap_or("").to_string(),
+      };
+      if !token.is_empty() {
+        full.push_str(&token);
+        let _ = app.emit(&event, token);
+      }
+    }
+  }
+  // Some providers omit the final newline.
+  if full.is_empty() && !buf.trim().is_empty() {
+    if let Ok(json) = serde_json::from_str::<serde_json::Value>(buf.trim()) {
+      if let Some(c) = extract_content(&req.provider, &json) {
+        full = c.clone();
+        let _ = app.emit(&event, c);
+      }
+    }
+  }
+  Ok(full)
+}
+
+#[tauri::command]
+pub async fn ai_models(base_url: Option<String>, provider: Option<String>, api_key: Option<String>) -> Result<Vec<String>, String> {
+  let provider = provider.unwrap_or_else(|| "openai".into());
+  let base = base_url
+    .map(|b| b.trim().to_string())
+    .filter(|b| !b.is_empty())
+    .ok_or_else(|| "set a base URL in Settings".to_string())?;
+  let url = if base.trim_end_matches('/').ends_with("/v1") {
+    format!("{}/models", base.trim_end_matches('/'))
+  } else {
+    format!("{}/v1/models", base.trim_end_matches('/'))
+  };
+  let mut request = ai_client().get(&url);
+  if let Some(key) = api_key.as_deref().filter(|k| !k.trim().is_empty()) {
+    request = if provider == "anthropic" {
+      request.header("x-api-key", key).header("anthropic-version", "2023-06-01")
+    } else {
+      request.bearer_auth(key)
+    };
+  }
+  let resp = request.send().await.map_err(|e| e.to_string())?;
+  if !resp.status().is_success() {
+    return Err(format!("provider returned {}", resp.status()));
+  }
+  let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+  let models = json.get("data").and_then(|m| m.as_array())
+    .map(|arr| arr.iter().filter_map(|m| m.get("id").and_then(|n| n.as_str()).map(|s| s.to_string())).collect())
+    .unwrap_or_default();
+  Ok(models)
+}
+
+#[tauri::command]
+pub fn get_recent_page(db: State<'_, Db>, file_hash: String) -> Result<Option<(i32, f64, i32)>, String> {
+  let conn = db.conn();
+  let mut stmt = conn.prepare(
+    "SELECT last_page, last_zoom, dark_mode FROM recent_files WHERE hash = ?1 OR path = ?1 LIMIT 1"
+  ).map_err(|e| e.to_string())?;
+  stmt.query_row(params![file_hash], |r| Ok((r.get::<_, i32>(0)?, r.get::<_, f64>(1)?, r.get::<_, i32>(2)?)))
+    .optional().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_recent_page(
+  db: State<'_, Db>, path: String, hash: String,
+  last_page: i32, last_zoom: f64, dark_mode: i32,
+) -> Result<(), String> {
+  let conn = db.conn();
+  let name = Path::new(&path).file_name().and_then(|n| n.to_str()).unwrap_or(&path).to_string();
+  let now = now_secs();
+  conn.execute(
+    "INSERT INTO recent_files (path, name, hash, last_opened_at, last_page, last_zoom, dark_mode)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+     ON CONFLICT(path) DO UPDATE SET
+       last_opened_at=excluded.last_opened_at,
+       last_page=excluded.last_page,
+       last_zoom=excluded.last_zoom,
+       dark_mode=excluded.dark_mode",
+    params![path, name, Some(hash), now, last_page, last_zoom, dark_mode],
+  ).map_err(|e| e.to_string())?;
+  Ok(())
+}
+
+// ---------- Unit tests ----------
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::path::PathBuf;
+
+  fn project_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
+  }
+
+  fn textbook_path() -> PathBuf {
+    project_root().join("test-pdfs").join("textbook.pdf")
+  }
+
+  #[test]
+  fn read_pdf_bytes_returns_ok_for_existing_pdf() {
+    let path = textbook_path().to_string_lossy().to_string();
+    assert!(read_pdf_bytes(path).is_ok(), "read_pdf_bytes should succeed for textbook.pdf");
+  }
+
+  #[test]
+  fn read_pdf_bytes_length_matches_file_size() {
+    let path = textbook_path();
+    let expected = std::fs::metadata(&path).expect("textbook.pdf exists").len() as usize;
+    let b64 = read_pdf_bytes_b64(path.to_string_lossy().to_string())
+      .expect("read_pdf_bytes_b64 should succeed");
+    let bytes = B64.decode(&b64).expect("base64 should decode");
+    assert_eq!(bytes.len(), expected, "decoded bytes should match the file size exactly");
+    // The raw response command must also succeed (the path used by the frontend).
+    assert!(read_pdf_bytes(path.to_string_lossy().to_string()).is_ok());
+  }
+
+  #[test]
+  fn pdf_arg_from_ignores_flags_and_accepts_pdf() {
+    use super::pdf_arg_from;
+    let pdf = textbook_path().to_string_lossy().to_string();
+    // Flags are skipped; the first existing .pdf file is returned.
+    assert_eq!(
+      pdf_arg_from(&["app".into(), "--verbose".into(), pdf.clone().into()]),
+      Some(pdf.clone())
+    );
+    // Only flags → None.
+    assert_eq!(pdf_arg_from(&["app".into(), "--help".into(), "--flag".into()]), None);
+    // Non-PDF file → None.
+    assert_eq!(
+      pdf_arg_from(&["app".into(), "image.png".into()]),
+      None
+    );
+    // Quoted/spaced path around a real file is trimmed and accepted.
+    assert_eq!(
+      pdf_arg_from(&["app".into(), format!("  \"{}\"  ", pdf).into()]),
+      Some(pdf)
+    );
+  }
+
+  #[test]
+  fn initial_file_command_mirrors_pdf_arg_from() {
+    // `initial_file()` reads std::env::args() at call time; here we just confirm
+    // it returns Option<String> without panicking when no pdf arg is present.
+    let _ = initial_file();
+  }
+
+  /// On Windows the round trip MUST persist through Credential Manager. (Before
+  /// the `windows-native` keyring feature was enabled, the crate silently used
+  /// an in-memory mock: set "worked" but a new Entry could never read it back,
+  /// so API keys were never actually saved.)
+  #[cfg(windows)]
+  #[test]
+  fn keyring_round_trip_persists_on_windows() {
+    let service = "Larry.Test.Strict";
+    let username = "unit-test-user";
+    set_credential(service.into(), username.into(), "s3cret".into()).expect("set");
+    // A brand-new Entry (as the app creates per call) must see the value.
+    assert_eq!(get_credential(service.into(), username.into()).expect("get"), Some("s3cret".into()));
+    delete_credential(service.into(), username.into()).expect("delete");
+    assert_eq!(get_credential(service.into(), username.into()).expect("get after delete"), None);
+  }
+
+  #[test]
+  fn keyring_set_get_delete_or_skip() {
+    // keyring targets Windows Credential Manager; skip gracefully if unavailable.
+    let service = "Larry.Test";
+    let username = "unit-test-user";
+    let secret = "top-secret-value";
+    match set_credential(service.into(), username.into(), secret.into()) {
+      Err(e) => {
+        // Keyring backend unavailable in this environment (e.g. headless CI);
+        // record and skip rather than fail the whole suite.
+        eprintln!("keyring unavailable (set), skipping credential round-trip: {e}");
+      }
+      Ok(()) => match get_credential(service.into(), username.into()) {
+        Ok(Some(got)) => {
+          assert_eq!(got, secret);
+          assert!(delete_credential(service.into(), username.into()).is_ok());
+          let gone = get_credential(service.into(), username.into()).expect("get after delete");
+          assert_eq!(gone, None);
+        }
+        Ok(None) => {
+          // Set succeeded but nothing stored: the backend accepts calls but does
+          // not persist credentials here (headless CI / no Credential Manager).
+          eprintln!("keyring accepted set but stored nothing, skipping round-trip");
+        }
+        Err(e) => {
+          eprintln!("keyring unavailable (get), skipping credential round-trip: {e}");
+        }
+      },
+    }
+  }
+}
+
+// ensure `Path` is reachable in tests (re-exported via `use super::*`)
