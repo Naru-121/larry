@@ -4,12 +4,11 @@ import { aiModels, hasCredential } from '../lib/tauri';
 import { buildContext } from '../ai/context';
 import { SYSTEM_PROMPT } from '../ai/client';
 import { AI_SERVICE, getProvider } from '../ai/providers';
-import { configureChat, useChatStore, type Message } from '../ai/chatStore';
+import { configureChat, EMPTY_QUEUE, useChatStore, type Message } from '../ai/chatStore';
 import type { AIChatRequest } from '../types';
 import { AiMarkdown } from './AiMarkdown';
 
 const EMPTY_MESSAGES: Message[] = [];
-const EMPTY_QUEUE: string[] = [];
 
 const QUICK = [
   ['Summarise page', 'Summarise the key points of the current page in 3-5 bullets.'],
@@ -116,7 +115,7 @@ export const AskPanel: React.FC = () => {
         <span className="truncate">{provider.label}</span>
         <span className="retro-dim truncate">· {model}</span>
         <span className="flex-1" />
-        <button className="retro-btn" style={{ height: 22 }} disabled={!!busy} onClick={() => useChatStore.getState().clear(hash)} title="Clear this conversation">Clear</button>
+        <button className="retro-btn" style={{ height: 22 }} onClick={() => useChatStore.getState().clear(hash)} title="Clear this conversation (stops a running answer first)">Clear</button>
       </div>
 
       {(health.state === 'nokey' || health.state === 'down') && (
@@ -138,7 +137,7 @@ export const AskPanel: React.FC = () => {
             <div className="font-pixel text-[15px] retro-dim mb-0.5">{m.role === 'user' ? 'YOU' : 'LARRY'}</div>
             {m.role === 'assistant'
               ? <>
-                  <AiMarkdown content={m.content} onCite={onCite} />
+                  {m.content && <AiMarkdown content={m.content} onCite={onCite} />}
                   {m.stopped && <div className="font-pixel text-[14px] retro-dim" data-testid="chat-stopped">(stopped)</div>}
                 </>
               : <div className="whitespace-pre-wrap">{m.content}</div>}

@@ -76,6 +76,10 @@ const MAX_CLOSED = 20;
 /** The part of a closed tab worth keeping: its settings and place, not its (large) text. */
 const snapshot = (f: AppFile): AppFile => ({ ...f, markdown: null, pageMarkdown: {} });
 
+/** Changing the active tab starts a fresh history: the back/forward pages belong to the document they were in. */
+const tabSwitch = (s: State, activeId: string | null): Partial<State> =>
+  (activeId === s.activeId ? {} : { back: [], forward: [], pageRequest: null });
+
 /** The page request that applies to `fileId`, or null when it is for another document. */
 export function pageRequestFor(s: { pageRequest: PageRequest | null }, fileId: string): PageRequest | null {
   const req = s.pageRequest;
@@ -114,7 +118,7 @@ export const useStore = create<State>()((set, get) => ({
     if (idx < 0) return {};
     const files = s.files.filter((f) => f.id !== id);
     const activeId = s.activeId === id ? files[Math.min(idx, files.length - 1)]?.id ?? null : s.activeId;
-    return { files, activeId, closed: [...s.closed, snapshot(s.files[idx])].slice(-MAX_CLOSED) };
+    return { files, activeId, closed: [...s.closed, snapshot(s.files[idx])].slice(-MAX_CLOSED), ...tabSwitch(s, activeId) };
   }),
   closeOthers: (id) => set((s) => {
     if (!s.files.some((f) => f.id === id)) return {};
@@ -124,6 +128,7 @@ export const useStore = create<State>()((set, get) => ({
       files: s.files.filter((f) => f.id === id),
       activeId: id,
       closed: [...s.closed, ...removed.map(snapshot)].slice(-MAX_CLOSED),
+      ...tabSwitch(s, id),
     };
   }),
   closeToRight: (id) => set((s) => {
@@ -132,7 +137,7 @@ export const useStore = create<State>()((set, get) => ({
     const files = s.files.slice(0, idx + 1);
     const removed = s.files.slice(idx + 1);
     const activeId = files.some((f) => f.id === s.activeId) ? s.activeId : id;
-    return { files, activeId, closed: [...s.closed, ...removed.map(snapshot)].slice(-MAX_CLOSED) };
+    return { files, activeId, closed: [...s.closed, ...removed.map(snapshot)].slice(-MAX_CLOSED), ...tabSwitch(s, activeId) };
   }),
   popClosed: () => {
     const s = get();
@@ -212,10 +217,14 @@ export const activeFile = () => activeOf(useStore.getState());
 const EMPTY_SESSION: Session = { tabs: [], active: 0 };
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-/** The session JSON for the open tabs: their order, the active tab, and each tab's place and settings. */
-export function serializeSession(files: AppFile[], activeId: string | null): string {
+/**
+ * The session JSON for the open tabs: their order, the active tab, and each tab's place and settings.
+ * `kept` are saved tabs that could not be reopened; they follow the open ones so they are not lost.
+ */
+export function serializeSession(files: AppFile[], activeId: string | null, kept: SessionTab[] = []): string {
   const tabs: SessionTab[] = files.map((f) => ({
     path: f.path,
+    page: f.page,
     ...(f.view ? { view: { page: f.view.page, frac: f.view.frac, x: f.view.x } } : {}),
     zoom: f.zoom,
     fitWidth: f.fitWidth,
@@ -224,6 +233,8 @@ export function serializeSession(files: AppFile[], activeId: string | null): str
     viewMode: f.viewMode,
   }));
   const idx = files.findIndex((f) => f.id === activeId);
+  const open = new Set(files.map((f) => f.path));
+  tabs.push(...kept.filter((t) => !open.has(t.path)));
   const session: Session = { tabs, active: Math.max(0, idx) };
   return JSON.stringify(session);
 }
@@ -242,10 +253,12 @@ function readTab(t: unknown): SessionTab | null {
   if (typeof o.path !== 'string' || !o.path.trim()) return null;
   const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
   const view = readView(o.view);
+  const page = typeof o.page === 'number' && Number.isInteger(o.page) && o.page >= 1 ? o.page : undefined;
   const zoom = num(o.zoom, 1);
   const rotation = num(o.rotation, 0);
   return {
     path: o.path,
+    ...(page ? { page } : {}),
     ...(view ? { view } : {}),
     zoom: zoom > 0 ? clamp(zoom, 0.4, 4) : 1,
     fitWidth: o.fitWidth === true,

@@ -35,6 +35,8 @@ export interface AppFile {
 /** One tab as stored in the session (ui-state key "session.tabs"). */
 export interface SessionTab {
   path: string;
+  /** The page shown; used when `view` is not saved yet (a tab closed right after opening). */
+  page?: number;
   view?: ViewState;
   zoom: number;
   fitWidth: boolean;

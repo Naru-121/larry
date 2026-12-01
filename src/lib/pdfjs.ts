@@ -30,8 +30,11 @@ export async function loadPdf(data: Uint8Array, password?: string): Promise<Load
     useSystemFonts: true,
     disableFontFace: false,
     // No WebAssembly decoders: compiling wasm needs a CSP allowance (wasm-unsafe-eval) that the
-    // strict script-src 'self' does not grant. pdf.js falls back to its JS decoders.
+    // strict script-src 'self' does not grant. pdf.js then loads its JS fallback decoders
+    // (JBIG2, OpenJPEG) from wasmUrl; public/pdfjs-wasm/ holds them. Without wasmUrl, scanned
+    // pages with those images render blank.
     useWasm: false,
+    wasmUrl: '/pdfjs-wasm/',
   });
   try {
     const pdf = await task.promise;

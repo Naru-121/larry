@@ -20,7 +20,7 @@ interface Deps {
 
 // Module constants, so selectors that fall back to "nothing yet" return the same reference every time.
 const EMPTY_MESSAGES: Message[] = [];
-const EMPTY_QUEUE: string[] = [];
+export const EMPTY_QUEUE: string[] = [];
 
 const notConfigured: Builder = async () => { throw new Error('Larry is not set up to answer yet'); };
 let deps: Deps = {
@@ -46,6 +46,12 @@ interface ChatState {
   clear(hash: string): void;
 }
 
+/**
+ * The history a provider request is built from. An empty answer (a Stop before the first token keeps one,
+ * so the panel can show "(stopped)") is left out: providers reject empty message content.
+ */
+const sendable = (history: Message[]): Message[] => history.filter((m) => m.role === 'user' || m.content.trim());
+
 const newId = (): string => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 export const useChatStore = create<ChatState>()((set, get) => {
@@ -57,10 +63,9 @@ export const useChatStore = create<ChatState>()((set, get) => {
     set((s) => ({
       chats: { ...s.chats, [hash]: [...(s.chats[hash] ?? EMPTY_MESSAGES), { role: 'user', content: prompt }] },
       busy: { ...s.busy, [hash]: { requestId, text: '' } },
-      errors: { ...s.errors, [hash]: null },
     }));
     try {
-      const req = await deps.build(hash, get().chats[hash] ?? EMPTY_MESSAGES);
+      const req = await deps.build(hash, sendable(get().chats[hash] ?? EMPTY_MESSAGES));
       if (!isCurrent(hash, requestId)) return; // stopped while the key was being read
       const answer = await deps.run(req, (token) => {
         set((s) => {
@@ -102,6 +107,8 @@ export const useChatStore = create<ChatState>()((set, get) => {
     send(hash, prompt) {
       const text = prompt.trim();
       if (!text) return Promise.resolve();
+      // only a prompt the user sends clears the last error; a queued prompt starting does not
+      set((s) => ({ errors: { ...s.errors, [hash]: null } }));
       if (get().busy[hash]) {
         set((s) => ({ queue: { ...s.queue, [hash]: [...(s.queue[hash] ?? EMPTY_QUEUE), text] } }));
         return Promise.resolve();
@@ -115,16 +122,15 @@ export const useChatStore = create<ChatState>()((set, get) => {
       deps.cancel(b.requestId);
       set((s) => ({
         busy: { ...s.busy, [hash]: null },
-        chats: {
-          ...s.chats,
-          [hash]: [...(s.chats[hash] ?? EMPTY_MESSAGES), { role: 'assistant', content: b.text, stopped: true }],
-        },
+        // Stop ends the document's queue too: the queued prompts are dropped, not sent on
+        queue: { ...s.queue, [hash]: EMPTY_QUEUE },
+        // keeps the partial answer; empty when stopped before the first token (shown as "(stopped)", never sent)
+        chats: { ...s.chats, [hash]: [...(s.chats[hash] ?? EMPTY_MESSAGES), { role: 'assistant', content: b.text, stopped: true }] },
       }));
-      // queued prompts are the user's own; they still go out after a stop
-      void startNext(hash);
     },
 
     clear(hash) {
+      if (get().busy[hash]) get().stop(hash);
       set((s) => ({
         chats: { ...s.chats, [hash]: EMPTY_MESSAGES },
         queue: { ...s.queue, [hash]: EMPTY_QUEUE },

@@ -27,14 +27,37 @@ export const FileTabs: React.FC<{ onReopen: () => void }> = ({ onReopen }) => {
   /** Set by a drag so the click that follows its pointerup does not also switch tabs. */
   const justDragged = useRef(false);
 
-  // the menu closes on Escape or on a press outside it
+  // the menu closes on Escape or on a press outside it; it opens with its first item focused and
+  // takes arrow/Home/End keys. Those keys are taken in the capture phase, so they do not also reach
+  // Find, read mode or page turns.
   useEffect(() => {
     if (!menu) return;
+    const items = () => Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? []);
+    items()[0]?.focus();
     const onDown = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenu(null); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenu(null); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenu(null);
+        stripRef.current?.querySelector<HTMLElement>(`[data-tab-id="${menu.id}"]`)?.focus();
+        return;
+      }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
+      e.preventDefault();
+      e.stopPropagation();
+      const list = items();
+      if (!list.length) return;
+      const cur = list.indexOf(document.activeElement as HTMLButtonElement);
+      const next = e.key === 'Home' ? 0
+        : e.key === 'End' ? list.length - 1
+        : e.key === 'ArrowDown' ? (cur + 1) % list.length
+        : (cur <= 0 ? list.length - 1 : cur - 1);
+      list[next].focus();
+    };
     window.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
-    return () => { window.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey); };
+    window.addEventListener('keydown', onKey, true);
+    return () => { window.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey, true); };
   }, [menu]);
 
   // keep the active tab in view when the strip is narrow
@@ -73,7 +96,8 @@ export const FileTabs: React.FC<{ onReopen: () => void }> = ({ onReopen }) => {
       let marker: number | null = null;
       if (others.length) {
         const ref = drop < others.length ? others[drop].getBoundingClientRect().left : others[others.length - 1].getBoundingClientRect().right;
-        marker = (ref - sr.left) / s;
+        // the marker sits inside the scrolling strip: screen px to strip px, then the scroll offset (strip px)
+        marker = (ref - sr.left) / s + strip.scrollLeft;
       }
       setDrag({ id, dx: (ev.clientX - sx) / s, marker });
     };
@@ -104,7 +128,9 @@ export const FileTabs: React.FC<{ onReopen: () => void }> = ({ onReopen }) => {
       openMenuAt(id, r.left, r.bottom);
       return;
     }
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    // Arrows move between tabs. Only the keyboard focuses a tab (a mouse press does not), so after a
+    // click the arrows still turn pages. Alt+arrows (back/forward) and other chords pass through.
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
       // handled here, so the arrows do not also turn pages
       e.preventDefault();
       e.stopPropagation();
@@ -157,7 +183,8 @@ export const FileTabs: React.FC<{ onReopen: () => void }> = ({ onReopen }) => {
                   if (justDragged.current) { justDragged.current = false; return; }
                   useStore.getState().setActive(f.id);
                 }}
-                onMouseDown={(e) => { if (e.button === 1) { e.preventDefault(); closeTab(f.id); } }}
+                // a mouse press does not focus the tab, so the arrows keep turning pages after a click
+                onMouseDown={(e) => { if (e.button === 0) e.preventDefault(); if (e.button === 1) { e.preventDefault(); closeTab(f.id); } }}
                 onContextMenu={(e) => { e.preventDefault(); openMenuAt(f.id, e.clientX, e.clientY); }}
                 onKeyDown={(e) => onTabKey(e, f.id, i)}>
                 <span className="truncate">{f.name}</span>

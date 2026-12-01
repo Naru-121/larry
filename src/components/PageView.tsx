@@ -166,7 +166,7 @@ const PageViewInner: React.FC<Props> = ({
       data-testid={`page-${pageNumber}`}
       data-page-wrapper={pageNumber}
       data-rendered={rendered ? 'true' : 'false'}
-      className={`page relative flex-shrink-0 ${dark ? 'page-dark' : ''}`}
+      className={`page relative flex-shrink-0 ${dark ? 'page-dark' : mode === 'sepia' ? 'page-sepia' : ''}`}
       style={{ width, height, background: PAGE_BG[mode] }}
       onMouseDown={handleMouseDown}
       onMouseUp={handleMouseUp}
@@ -180,7 +180,7 @@ const PageViewInner: React.FC<Props> = ({
       />
 
       {!hasBitmap && !failed && (
-        <div className={`absolute inset-0 flex items-center justify-center text-xs select-none ${dark ? 'text-slate-500' : 'text-slate-400'}`}>
+        <div className={`absolute inset-0 flex items-center justify-center text-xs select-none text-[var(--page-num)]`}>
           {pageNumber}
         </div>
       )}

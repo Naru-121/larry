@@ -4,6 +4,7 @@
   "version": "0.3.0",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/copy-pdfjs-wasm.mjs",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "tauri": "cargo tauri",
@@ -11,7 +12,8 @@
     "test:app": "node tests/app/smoke.mjs",
     "build:app": "npm run build && cargo build --manifest-path src-tauri/Cargo.toml --release --features tauri/custom-protocol",
     "lint": "oxlint",
-    "build:test": "node scripts/build-test.mjs"
+    "build:test": "node scripts/build-test.mjs",
+    "prebuild": "node scripts/copy-pdfjs-wasm.mjs"
   },
   "dependencies": {
     "@fontsource/vt323": "^5.3.0",

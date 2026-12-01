@@ -74,6 +74,8 @@ function App() {
   const sessionReady = useRef(false);
   const lastSaved = useRef<string | null>(null);
   const saveTimer = useRef<number | null>(null);
+  /** Saved tabs that could not be reopened (moved, deleted, drive unplugged). Kept in the saved list until the user closes a tab. */
+  const unopened = useRef<SessionTab[]>([]);
 
   const openPath = useCallback(async (path: string, saved?: Saved) => {
     if (!path) return;
@@ -100,7 +102,7 @@ function App() {
   /** Writes the open tabs to ui-state (skipped when nothing changed since the last write). */
   const writeSession = useCallback(async (force = false) => {
     const st = useStore.getState();
-    const json = serializeSession(st.files, st.activeId);
+    const json = serializeSession(st.files, st.activeId, unopened.current);
     if (!force && json === lastSaved.current) return;
     lastSaved.current = json;
     try { await setUiState(SESSION_KEY, json); } catch { /* the next change writes again */ }
@@ -111,7 +113,7 @@ function App() {
     if (sessionReady.current) await writeSession(true);
   }, [writeSession]);
 
-  /** Reopens the saved tabs: the one in front first, the rest behind it. Missing files are dropped. */
+  /** Reopens the saved tabs: the one in front first, the rest behind it. Tabs that cannot be opened stay in the saved list. */
   const restoreSession = useCallback(async (isCancelled: () => boolean) => {
     let session = parseSession(null);
     try { session = parseSession(await getUiState(SESSION_KEY)); } catch { /* no session yet */ }
@@ -119,14 +121,15 @@ function App() {
     const tabs = session.tabs;
     if (!tabs.length) { sessionReady.current = true; return; }
 
+    const failed: SessionTab[] = [];
     const openTab = async (t: SessionTab, background: boolean) => {
       if (isCancelled()) return;
-      const saved: Saved = { view: t.view, zoom: t.zoom, fitWidth: t.fitWidth, darkMode: t.darkMode, rotation: t.rotation, viewMode: t.viewMode };
+      const saved: Saved = { page: t.page, view: t.view, zoom: t.zoom, fitWidth: t.fitWidth, darkMode: t.darkMode, rotation: t.rotation, viewMode: t.viewMode };
       try {
         const file = await buildFile(t.path, saved);
         if (isCancelled() || useStore.getState().files.some((f) => f.path === t.path)) return;
         useStore.getState().addFile(file, { background });
-      } catch { /* moved or deleted since the last run: drop the tab */ }
+      } catch { failed.push(t); } // moved, deleted or offline: not shown, but kept in the saved list
     };
 
     await openTab(tabs[session.active], false);
@@ -135,6 +138,7 @@ function App() {
         if (i !== session.active) await openTab(tabs[i], true);
         if (isCancelled()) return;
       }
+      unopened.current = failed;
       // background tabs were appended as they arrived; put them back in the saved order
       useStore.getState().sortFiles(tabs.map((t) => t.path));
       const after = useStore.getState();
@@ -156,9 +160,12 @@ function App() {
       try { offOpen = await onOpenFile((p) => void openPath(p)); } catch { /* unavailable */ }
       await restoreSession(() => cancelled);
       try { const f = await initialFile(); if (f && !cancelled) await openPath(f); } catch { /* none */ }
-      // Tauri waits for this async handler before the window closes, so the tabs are saved first.
+      // Tauri waits for this async handler, then destroys the window (needs core:window:allow-destroy).
+      // The save gets at most 1.5 s, so a hung IPC call can never keep the window open.
       try {
-        const off = await getCurrentWindow().onCloseRequested(async () => { await flushSession(); });
+        const off = await getCurrentWindow().onCloseRequested(async () => {
+          try { await Promise.race([flushSession(), new Promise((r) => setTimeout(r, 1500))]); } catch { /* close anyway */ }
+        });
         if (cancelled) off(); else offClose = off;
       } catch { /* not running in Tauri */ }
     })();
@@ -168,6 +175,8 @@ function App() {
   // save the open tabs (order, active tab, view, zoom, mode) after a 600 ms pause
   useEffect(() => useStore.subscribe((s, prev) => {
     if (s.files === prev.files && s.activeId === prev.activeId) return;
+    // the user closed a tab: the unopened saved tabs are no longer kept
+    if (s.files.length < prev.files.length) unopened.current = [];
     if (!sessionReady.current) return;
     if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => { saveTimer.current = null; void writeSession(); }, SESSION_DEBOUNCE_MS);

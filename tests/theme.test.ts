@@ -138,6 +138,17 @@ describe('colour guard', () => {
     expect(offenders).toEqual([]);
   });
 
+  it('components use theme tokens, not Tailwind palette colours (text-slate-400, bg-gray-900, ...)', () => {
+    const dir = `${srcDir}components/`;
+    const PALETTE = /\b(?:text|bg|border|ring|fill|stroke|from|to|via|outline|placeholder|divide|decoration)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}\b/g;
+    const offenders: string[] = [];
+    for (const file of readdirSync(dir).filter((f) => f.endsWith('.tsx'))) {
+      const hits = readFileSync(dir + file, 'utf8').match(PALETTE) ?? [];
+      if (hits.length) offenders.push(`${file}: ${hits.join(', ')}`);
+    }
+    expect(offenders).toEqual([]);
+  });
+
   it('index.css uses colours only inside the token blocks, @theme and @keyframes', () => {
     const css = readFileSync(`${srcDir}index.css`, 'utf8');
     const outside = outsideTokenBlocks(css);

@@ -66,7 +66,6 @@ const DockedPanel: React.FC<{ dock: 'left' | 'right' }> = ({ dock }) => {
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    e.stopPropagation(); // keep the page shortcuts out of it
     const grow = dock === 'right' ? 'ArrowLeft' : 'ArrowRight';
     const shrink = dock === 'right' ? 'ArrowRight' : 'ArrowLeft';
     let next: number | null = null;
@@ -74,8 +73,9 @@ const DockedPanel: React.FC<{ dock: 'left' | 'right' }> = ({ dock }) => {
     else if (e.key === shrink) next = width - KEY_STEP;
     else if (e.key === 'Home') next = MIN_WIDTH;
     else if (e.key === 'End') next = maxWidth(vw);
-    if (next === null) return;
+    if (next === null) return; // every other key still reaches the app shortcuts
     e.preventDefault();
+    e.stopPropagation(); // the arrows resize here instead of turning pages
     usePanelLayout.getState().setWidth(next);
   };
 

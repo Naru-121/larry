@@ -92,6 +92,23 @@ for ($i = 0; $i -lt 50 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Mill
 }
 
 /** Private working set (MB) of app.exe plus all its WebView2 child processes. */
+/**
+ * Close the main window the way the title-bar X / Alt+F4 does (WM_CLOSE), then wait for the
+ * process to exit. Returns true when it exited within `timeoutMs`.
+ */
+export function closeWindow(pid, timeoutMs = 8000) {
+  const ps = `
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public class WC { [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); }
+"@
+$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue
+if ($p) { [WC]::PostMessage($p.MainWindowHandle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+  if ($p.WaitForExit(${timeoutMs})) { 'exited' } else { 'running' } } else { 'exited' }
+`;
+  return execFileSync('powershell.exe', ['-NoProfile', '-Command', ps]).toString().trim() === 'exited';
+}
+
 export function memoryMB(pid) {
   const ps = `
 $all = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, WorkingSetSize

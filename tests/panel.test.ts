@@ -221,15 +221,53 @@ describe('chatStore', () => {
     expect(useChatStore.getState().chats.doc).toBeUndefined();
   });
 
-  it('a stop also sends the next queued prompt', async () => {
+  it('a stop also drops the queued prompts for that document', async () => {
     const { calls } = manualRunner();
     void useChatStore.getState().send('doc', 'one');
     await tick();
     void useChatStore.getState().send('doc', 'two');
     useChatStore.getState().stop('doc');
     await tick();
+    expect(calls).toHaveLength(1);
+    expect(useChatStore.getState().queue.doc).toEqual([]);
+  });
+
+  it('a stop before the first token keeps a stopped note that is never sent back', async () => {
+    const { calls } = manualRunner();
+    const p = useChatStore.getState().send('doc', 'slow');
+    await tick();
+    useChatStore.getState().stop('doc');
+    calls[0].resolve('');
+    await p;
+    expect(useChatStore.getState().chats.doc).toEqual([
+      { role: 'user', content: 'slow' },
+      { role: 'assistant', content: '', stopped: true },
+    ]);
+    void useChatStore.getState().send('doc', 'next');
+    await tick();
+    expect(calls[1].req.messages.map((m) => m.content)).toEqual(['slow', 'next']);
+  });
+
+  it('clear stops a running answer and empties the conversation', async () => {
+    const { calls, cancelled } = manualRunner();
+    void useChatStore.getState().send('doc', 'busy');
+    await tick();
+    calls[0].onToken('part');
+    useChatStore.getState().clear('doc');
+    expect(cancelled).toEqual([calls[0].requestId]);
+    expect(useChatStore.getState().busy.doc).toBeNull();
+    expect(useChatStore.getState().chats.doc).toEqual([]);
+  });
+
+  it('a queued prompt starting does not clear the error it follows', async () => {
+    const { calls } = manualRunner();
+    void useChatStore.getState().send('doc', 'first');
+    await tick();
+    void useChatStore.getState().send('doc', 'second');
+    calls[0].reject(new Error('provider returned 500'));
+    await tick();
     expect(calls).toHaveLength(2);
-    expect(calls[1].req.messages.at(-1)?.content).toBe('two');
+    expect(useChatStore.getState().errors.doc).toMatch(/500/);
   });
 
   it('keeps errors with their document', async () => {

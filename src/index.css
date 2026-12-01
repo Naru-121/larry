@@ -42,7 +42,13 @@
   --selection: color-mix(in srgb, var(--accent) 40%, transparent);
   --search-hit: color-mix(in srgb, var(--accent) 38%, transparent);
   --search-active: rgba(255, 95, 162, 0.7);
-  --word-hit: rgba(56, 189, 248, 0.32);
+  /* page-scoped: the reading mode class on .page picks one set (.page-dark, .page-sepia below) */
+  --page-num: #94a3b8;
+  --page-num-dark: rgba(230, 223, 242, 0.45);
+  --page-num-sepia: #8a7556;
+  --word-hit: rgba(14, 116, 144, 0.25);
+  --word-hit-dark: rgba(56, 189, 248, 0.38);
+  --word-hit-sepia: rgba(14, 116, 144, 0.28);
   --focus-ring: var(--accent-text);
   --led: var(--accent);
   --led-busy: #ff5fa2;
@@ -129,8 +135,6 @@
   --scroll-thumb: #c4b8d8;
   --scroll-thumb-2: #b5a7cc;
   --scroll-thumb-hover: #9e90bb;
-
-  --word-hit: rgba(14, 116, 144, 0.25);
 }
 
 /* Tailwind utilities (bg-surface, text-muted, border-border, ...) read the tokens above. */
@@ -255,6 +259,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 .page { box-shadow: 0 0 0 1px var(--edge), 4px 4px 0 var(--page-shadow); }
 .page-dark { box-shadow: 0 0 0 1px var(--edge), 0 0 0 2px var(--page-ring), 4px 4px 0 var(--page-shadow-dark); }
+.page-dark { --page-num: var(--page-num-dark); --word-hit: var(--word-hit-dark); }
+.page-sepia { --page-num: var(--page-num-sepia); --word-hit: var(--word-hit-sepia); }
 
 /* ---- the LED and small life ---- */
 .led { width: 8px; height: 8px; border-radius: 50%; background: var(--led); box-shadow: 0 0 6px var(--led); }

@@ -55,10 +55,8 @@ interface SidePanelProps {
 }
 
 export const SidePanel: React.FC<SidePanelProps> = ({ variant = 'docked', dragHandleProps }) => {
-  const open = useStore((s) => s.sidebarOpen);
   const tab = useStore((s) => s.sidebarTab);
   const dock = usePanelLayout((s) => s.dock);
-  if (!open) return null;
   const floating = variant === 'float';
 
   return (

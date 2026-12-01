@@ -344,39 +344,80 @@ fn read_credential(service: &str, username: &str) -> Result<Option<String>, Stri
   }
 }
 
-/// Whether a secret is stored. The secret itself never leaves Rust.
-#[tauri::command]
-pub fn has_credential(service: String, username: String) -> Result<bool, String> {
-  read_credential(&service, &username).map(|v| v.is_some())
+fn store_credential(service: &str, username: &str, password: &str) -> Result<(), String> {
+  let entry = keyring::Entry::new(&keyring_service(service), username).map_err(|e| e.to_string())?;
+  entry.set_password(password).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub fn set_credential(service: String, username: String, password: String) -> Result<(), String> {
-  let entry = keyring::Entry::new(&keyring_service(&service), &username).map_err(|e| e.to_string())?;
-  entry.set_password(&password).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub fn delete_credential(service: String, username: String) -> Result<(), String> {
-  let entry = keyring::Entry::new(&keyring_service(&service), &username).map_err(|e| e.to_string())?;
+fn remove_credential(service: &str, username: &str) -> Result<(), String> {
+  let entry = keyring::Entry::new(&keyring_service(service), username).map_err(|e| e.to_string())?;
   match entry.delete_credential() {
     Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
     Err(e) => Err(e.to_string()),
   }
 }
 
+/// The webview may only touch Larry's own entries (`larry-ai` / a known provider id),
+/// never any other credential stored in Windows Credential Manager.
+fn check_ai_entry(service: &str, username: &str) -> Result<(), String> {
+  if service == AI_SERVICE && AI_PROVIDERS.contains(&username) {
+    Ok(())
+  } else {
+    Err("not a Larry credential".into())
+  }
+}
+
+/// Whether a secret is stored. The secret itself never leaves Rust.
+#[tauri::command]
+pub fn has_credential(service: String, username: String) -> Result<bool, String> {
+  check_ai_entry(&service, &username)?;
+  read_credential(&service, &username).map(|v| v.is_some())
+}
+
+#[tauri::command]
+pub fn set_credential(service: String, username: String, password: String) -> Result<(), String> {
+  check_ai_entry(&service, &username)?;
+  store_credential(&service, &username, &password)
+}
+
+#[tauri::command]
+pub fn delete_credential(service: String, username: String) -> Result<(), String> {
+  check_ai_entry(&service, &username)?;
+  remove_credential(&service, &username)
+}
+
 // ---------- AI ----------
 
 /// Keyring service the AI provider keys are stored under (see `set_credential`).
 const AI_SERVICE: &str = "larry-ai";
+/// Provider ids, which are also the keyring usernames.
+const AI_PROVIDERS: [&str; 2] = ["openai", "anthropic"];
 
-/// The key for a provider request. The frontend sends '' and Rust reads the stored key;
-/// a key sent explicitly (one typed in Settings but not saved yet) still wins.
-fn resolve_api_key(provider: &str, api_key: &str) -> Result<String, String> {
+fn same_base_url(a: &str, b: &str) -> bool {
+  a.trim().trim_end_matches('/').eq_ignore_ascii_case(b.trim().trim_end_matches('/'))
+}
+
+/// The key for a provider request. A key sent explicitly (typed in Settings, not saved yet)
+/// wins. Otherwise Rust reads the stored key, but only sends it to the provider and base URL
+/// saved in Settings, so a request to any other URL can never carry it.
+fn resolve_api_key(saved: &Settings, provider: &str, base_url: &str, api_key: &str) -> Result<String, String> {
   if !api_key.trim().is_empty() {
     return Ok(api_key.to_string());
   }
-  Ok(read_credential(AI_SERVICE, provider)?.unwrap_or_default())
+  if !AI_PROVIDERS.contains(&provider) {
+    return Err(format!("unknown provider '{}'", provider));
+  }
+  match read_credential(AI_SERVICE, provider)? {
+    None => Ok(String::new()), // local endpoints need no key
+    Some(_) if provider != saved.ai_provider.trim() || !same_base_url(base_url, &saved.ai_base_url) =>
+      Err("the saved key is only sent to the saved base URL. Save the settings first, or type the key to try this URL".into()),
+    Some(key) => Ok(key),
+  }
+}
+
+fn saved_settings(db: &State<'_, Db>) -> Result<Settings, String> {
+  let conn = db.conn();
+  Settings::load(&conn).map_err(|e| e.to_string())
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -474,22 +515,6 @@ fn extract_content(provider: &str, body: &serde_json::Value) -> Option<String> {
   }
 }
 
-#[tauri::command]
-pub async fn ai_chat(mut req: AIChatRequest) -> Result<String, String> {
-  req.api_key = resolve_api_key(&req.provider, &req.api_key)?;
-  let client = ai_client();
-  let resp = build_request(&client, &req)?.send().await.map_err(|e| e.to_string())?;
-  let status = resp.status();
-  let text = resp.text().await.map_err(|e| e.to_string())?;
-  if !status.is_success() {
-    return Err(format!("provider returned {}: {}", status, text.chars().take(500).collect::<String>()));
-  }
-  let body: serde_json::Value = serde_json::from_str(&text)
-    .map_err(|e| format!("invalid provider response: {} — {}", e, text.chars().take(200).collect::<String>()))?;
-  extract_content(&req.provider, &body)
-    .ok_or_else(|| format!("provider response had no content: {}", text.chars().take(300).collect::<String>()))
-}
-
 // ---------- Stopping a reply in progress ----------
 
 /// Request ids the user has stopped. The stream checks this before every chunk.
@@ -539,22 +564,26 @@ pub fn ai_cancel(request_id: String) {
 #[tauri::command]
 pub async fn ai_chat_stream(
   app: tauri::AppHandle,
+  db: State<'_, Db>,
   request_id: String,
-  req: AIChatRequest,
+  mut req: AIChatRequest,
 ) -> Result<String, String> {
-  let result = stream_chat(&app, &request_id, req).await;
+  let saved = saved_settings(&db)?;
+  let result = match resolve_api_key(&saved, &req.provider, &req.base_url, &req.api_key) {
+    Ok(key) => { req.api_key = key; stream_chat(&app, &request_id, req).await }
+    Err(e) => Err(e),
+  };
   forget_cancelled(&request_id);
   result
 }
 
-async fn stream_chat(app: &tauri::AppHandle, request_id: &str, mut req: AIChatRequest) -> Result<String, String> {
+async fn stream_chat(app: &tauri::AppHandle, request_id: &str, req: AIChatRequest) -> Result<String, String> {
   use tauri::Emitter;
   use futures_util::StreamExt;
 
   if is_cancelled(request_id) {
     return Ok(String::new());
   }
-  req.api_key = resolve_api_key(&req.provider, &req.api_key)?;
   let client = ai_client();
   let sent = until_cancelled(request_id, build_request(&client, &req)?.send()).await;
   let Some(sent) = sent else { return Ok(String::new()) };
@@ -627,14 +656,14 @@ mod cancel_tests {
 }
 
 #[tauri::command]
-pub async fn ai_models(base_url: Option<String>, provider: Option<String>, api_key: Option<String>) -> Result<Vec<String>, String> {
+pub async fn ai_models(db: State<'_, Db>, base_url: Option<String>, provider: Option<String>, api_key: Option<String>) -> Result<Vec<String>, String> {
   let provider = provider.unwrap_or_else(|| "openai".into());
   let base = base_url
     .map(|b| b.trim().to_string())
     .filter(|b| !b.is_empty())
     .ok_or_else(|| "set a base URL in Settings".to_string())?;
   let url = format!("{}/models", openai_base(&base));
-  let key = resolve_api_key(&provider, api_key.as_deref().unwrap_or(""))?;
+  let key = resolve_api_key(&saved_settings(&db)?, &provider, &base, api_key.as_deref().unwrap_or(""))?;
   let mut request = ai_client().get(&url);
   // No key anywhere means no auth header: local endpoints need none.
   if !key.trim().is_empty() {
@@ -758,13 +787,32 @@ mod tests {
   fn keyring_round_trip_persists_on_windows() {
     let service = "Larry.Test.Strict";
     let username = "unit-test-user";
-    set_credential(service.into(), username.into(), "s3cret".into()).expect("set");
+    store_credential(service, username, "s3cret").expect("set");
     // A brand-new Entry (as the app creates per call) must see the value.
     assert_eq!(read_credential(service, username).expect("get"), Some("s3cret".into()));
-    assert_eq!(has_credential(service.into(), username.into()), Ok(true));
-    delete_credential(service.into(), username.into()).expect("delete");
+    assert_eq!(read_credential(service, username).map(|v| v.is_some()), Ok(true));
+    remove_credential(service, username).expect("delete");
     assert_eq!(read_credential(service, username).expect("get after delete"), None);
-    assert_eq!(has_credential(service.into(), username.into()), Ok(false));
+    assert_eq!(read_credential(service, username).map(|v| v.is_some()), Ok(false));
+  }
+
+  #[test]
+  fn credential_commands_only_touch_larrys_own_entries() {
+    assert!(has_credential("Larry.Test.Strict".into(), "openai".into()).is_err());
+    assert!(set_credential("larry-ai".into(), "someone-else".into(), "x".into()).is_err());
+    assert!(delete_credential("WindowsLive:target=virtualapp/didlogical".into(), "openai".into()).is_err());
+    assert!(check_ai_entry("larry-ai", "anthropic").is_ok());
+  }
+
+  #[test]
+  fn a_stored_key_is_only_sent_to_the_saved_base_url() {
+    let saved = Settings { ai_provider: "openai".into(), ai_base_url: "https://api.groq.com/openai/v1".into(), ..Settings::default() };
+    // an explicit key is always used as typed
+    assert_eq!(resolve_api_key(&saved, "openai", "https://evil.example/v1", "typed").unwrap(), "typed");
+    // an unknown provider is refused before the keyring is read
+    assert!(resolve_api_key(&saved, "nope", "https://api.groq.com/openai/v1", "").is_err());
+    assert!(same_base_url("https://api.groq.com/openai/v1/", " https://API.groq.com/openai/v1"));
+    assert!(!same_base_url("https://api.groq.com/openai/v1", "https://evil.example/v1"));
   }
 
   #[test]
@@ -773,7 +821,7 @@ mod tests {
     let service = "Larry.Test";
     let username = "unit-test-user";
     let secret = "top-secret-value";
-    match set_credential(service.into(), username.into(), secret.into()) {
+    match store_credential(service, username, secret) {
       Err(e) => {
         // Keyring backend unavailable in this environment (e.g. headless CI);
         // record and skip rather than fail the whole suite.
@@ -782,7 +830,7 @@ mod tests {
       Ok(()) => match read_credential(service, username) {
         Ok(Some(got)) => {
           assert_eq!(got, secret);
-          assert!(delete_credential(service.into(), username.into()).is_ok());
+          assert!(remove_credential(service, username).is_ok());
           let gone = read_credential(service, username).expect("get after delete");
           assert_eq!(gone, None);
         }
@@ -841,7 +889,7 @@ mod tests {
 
   #[test]
   fn explicit_api_key_is_used_as_sent() {
-    assert_eq!(resolve_api_key("openai", "sk-typed").unwrap(), "sk-typed");
+    assert_eq!(resolve_api_key(&Settings::default(), "openai", "https://x.example/v1", "sk-typed").unwrap(), "sk-typed");
   }
 
   #[test]

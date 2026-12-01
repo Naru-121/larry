@@ -12,6 +12,7 @@
     "dialog:allow-ask",
     "dialog:allow-confirm",
     "core:window:allow-set-fullscreen",
-    "core:window:allow-is-fullscreen"
+    "core:window:allow-is-fullscreen",
+    "core:window:allow-destroy"
   ]
 }

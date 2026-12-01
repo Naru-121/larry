@@ -87,6 +87,30 @@ describe('reopen closed tab', () => {
   });
 });
 
+describe('changing the active tab resets the page history', () => {
+  it('closing, closing others and closing to the right each drop the back/forward pages of the old tab', () => {
+    const cases: Array<(s: ReturnType<typeof st>) => void> = [
+      (s) => s.closeFile('b'),
+      (s) => s.closeOthers('a'),
+      (s) => s.closeToRight('a'),
+    ];
+    for (const act of cases) {
+      useStore.setState({ files: [], activeId: null, closed: [], pageRequest: null, back: [], forward: [] });
+      open(file('a', 'C:/a.pdf'), file('b', 'C:/b.pdf'));
+      st().setActive('b');
+      st().requestPage(9, true); // jumped from page 1 of b: back = [1]
+      expect(st().back).toEqual([1]);
+      act(st());
+      expect(st().activeId).toBe('a');
+      expect(st().back).toEqual([]);
+      expect(st().forward).toEqual([]);
+      expect(st().pageRequest).toBeNull();
+      st().goBack();
+      expect(st().pageRequest).toBeNull();
+    }
+  });
+});
+
 describe('page requests', () => {
   it('stamps the active file id, and only that document acts on it', () => {
     open(file('a', 'C:/a.pdf'), file('b', 'C:/b.pdf'));
@@ -156,15 +180,35 @@ describe('sortFiles', () => {
 describe('session serialisation', () => {
   it('round-trips the tab order, the active tab and each tab\'s place and settings', () => {
     const files = [
-      file('a', 'C:/a.pdf', 'h1', { zoom: 1.25, fitWidth: false, darkMode: 2, rotation: 90, viewMode: 'double', view: { page: 4, frac: 0.25, x: 0.1 } }),
+      file('a', 'C:/a.pdf', 'h1', { page: 4, zoom: 1.25, fitWidth: false, darkMode: 2, rotation: 90, viewMode: 'double', view: { page: 4, frac: 0.25, x: 0.1 } }),
       file('b', 'D:/b.pdf'),
     ];
     const parsed = parseSession(serializeSession(files, 'b'));
     expect(parsed.active).toBe(1);
     expect(parsed.tabs).toEqual([
-      { path: 'C:/a.pdf', view: { page: 4, frac: 0.25, x: 0.1 }, zoom: 1.25, fitWidth: false, darkMode: 2, rotation: 90, viewMode: 'double' },
-      { path: 'D:/b.pdf', zoom: 1, fitWidth: true, darkMode: 1, rotation: 0, viewMode: 'single' },
+      { path: 'C:/a.pdf', page: 4, view: { page: 4, frac: 0.25, x: 0.1 }, zoom: 1.25, fitWidth: false, darkMode: 2, rotation: 90, viewMode: 'double' },
+      { path: 'D:/b.pdf', page: 1, zoom: 1, fitWidth: true, darkMode: 1, rotation: 0, viewMode: 'single' },
     ]);
+  });
+
+  it('keeps the page of a tab whose view was not saved yet (closed within moments of opening)', () => {
+    const parsed = parseSession(serializeSession([file('a', 'C:/a.pdf', 'h', { page: 7 })], 'a'));
+    expect(parsed.tabs[0].page).toBe(7);
+    expect(parsed.tabs[0].view).toBeUndefined();
+  });
+
+  it('ignores a page that is not a positive integer', () => {
+    const parsed = parseSession(JSON.stringify({ tabs: [{ path: 'C:/a.pdf', page: 2.5 }, { path: 'C:/b.pdf', page: -1 }] }));
+    expect(parsed.tabs[0].page).toBeUndefined();
+    expect(parsed.tabs[1].page).toBeUndefined();
+  });
+
+  it('appends the saved tabs that could not be reopened, without duplicating open ones', () => {
+    const gone = { path: 'E:/offline.pdf', page: 3, zoom: 1, fitWidth: true, darkMode: 1, rotation: 0, viewMode: 'single' as const };
+    const open = file('a', 'C:/a.pdf', 'h');
+    const parsed = parseSession(serializeSession([open], 'a', [gone, { ...gone, path: 'C:/a.pdf' }]));
+    expect(parsed.tabs.map((t) => t.path)).toEqual(['C:/a.pdf', 'E:/offline.pdf']);
+    expect(parsed.active).toBe(0);
   });
 
   it('ignores garbage and gives an empty session', () => {

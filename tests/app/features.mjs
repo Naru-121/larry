@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { EXE, launch, newDataDir, ROOT, resizeWindow, waitRendered } from './lib.mjs';
+import { closeWindow, EXE, launch, newDataDir, ROOT, resizeWindow, waitRendered } from './lib.mjs';
 
 const results = [];
 async function check(name, fn) {
@@ -51,6 +51,15 @@ try {
     return `page 9, scrollTop ${before} -> ${after}`;
   });
 
+  await check('pdf.js fallback image decoders (JBIG2, JPEG 2000) are served under the CSP', async () => {
+    const r = await page.evaluate(async () => Promise.all(['jbig2', 'openjpeg'].map(async (n) => {
+      const res = await fetch(`/pdfjs-wasm/${n}_nowasm_fallback.js`);
+      return `${n}:${res.status}:${(await res.text()).length}`;
+    })));
+    assert.ok(r.every((x) => /:200:\d{4,}/.test(x)), r.join(' '));
+    return r.join(' ');
+  });
+
   await check('tabs: drag to reorder', async () => {
     const names = await tabNames(page);
     const a = await page.locator('[data-testid="file-tab-1"]').boundingBox();
@@ -75,8 +84,24 @@ try {
     await page.waitForFunction(() => document.querySelectorAll('[data-testid="file-tabs"] [role="tab"]').length === 2, null, { timeout: 8000 });
   });
 
+  await check('keys: after a mouse click on a tab, arrows turn pages and shortcuts still work', async () => {
+    const statusPage = () => page.evaluate(() => document.querySelector('[data-testid="status-page"]')?.textContent);
+    const active = () => page.evaluate(() => document.querySelector('[data-testid="file-tabs"] [role="tab"][aria-selected="true"]')?.textContent);
+    await page.click('[data-testid="file-tab-1"]');
+    await sleep(600);
+    const tab0 = await active();
+    const p0 = await statusPage();
+    await key('ArrowRight');
+    await page.waitForFunction((p) => document.querySelector('[data-testid="status-page"]')?.textContent !== p, p0, { timeout: 4000 });
+    assert.equal(await active(), tab0, 'ArrowRight switched the tab instead of turning the page');
+    await key('Control+k');
+    await page.waitForSelector('[data-testid="command-palette"]', { timeout: 3000 });
+    await key('Escape');
+    return `${p0} -> ${await statusPage()}`;
+  });
+
   await check('panel: drag the edge to resize; the PDF area adjusts', async () => {
-    const h = await page.locator('[data-testid="panel-resize"]').boundingBox();
+    const h =await page.locator('[data-testid="panel-resize"]').boundingBox();
     const w0 = (await page.locator('[data-testid="panel-dock-right"]').boundingBox()).width;
     const v0 = (await page.locator('[data-testid="viewer"]').boundingBox()).width;
     await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
@@ -87,6 +112,10 @@ try {
     const w1 = (await page.locator('[data-testid="panel-dock-right"]').boundingBox()).width;
     const v1 = (await page.locator('[data-testid="viewer"]').boundingBox()).width;
     assert.ok(w1 - w0 > 60 && v0 - v1 > 60, `panel ${w0}->${w1}, viewer ${v0}->${v1}`);
+    // the handle now has focus; app shortcuts must still reach the app
+    await key('Control+k');
+    await page.waitForSelector('[data-testid="command-palette"]', { timeout: 3000 });
+    await key('Escape');
     return `panel ${Math.round(w0)}→${Math.round(w1)} px`;
   });
 
@@ -161,6 +190,10 @@ try {
   });
 
   await sleep(1500); // let the debounced session/layout writes land
+
+  await check('window: the X button (WM_CLOSE) closes the app', async () => {
+    assert.ok(closeWindow(child.pid), 'the window did not close within 8 s');
+  });
 } finally {
   await app.close();
 }
