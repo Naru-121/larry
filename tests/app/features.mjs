@@ -103,17 +103,18 @@ try {
     const t = await page.locator('[data-testid="panel-titlebar"]').boundingBox();
     await page.mouse.move(t.x + 40, t.y + t.height / 2);
     await page.mouse.down();
-    await page.mouse.move(t.x - 160, t.y + t.height / 2 + 80, { steps: 10 });
+    await page.mouse.move(t.x + 240, t.y + t.height / 2 + 60, { steps: 10 });
     await page.mouse.up();
     const f1 = await page.locator('[data-testid="float-panel"]').boundingBox();
-    assert.ok(f0.x - f1.x > 100 && f1.y - f0.y > 50, `float moved ${f0.x},${f0.y} -> ${f1.x},${f1.y}`);
-    // drag far outside: it must stay reachable inside the window
+    assert.ok(f1.x - f0.x > 150 && f1.y - f0.y > 30, `float moved ${f0.x},${f0.y} -> ${f1.x},${f1.y}`);
+    // drag far outside: the whole panel stays inside the window
     await page.mouse.move(f1.x + 40, f1.y + 10);
     await page.mouse.down();
-    await page.mouse.move(-600, -400, { steps: 6 });
+    await page.mouse.move(3000, 2000, { steps: 6 });
     await page.mouse.up();
     const f2 = await page.locator('[data-testid="float-panel"]').boundingBox();
-    assert.ok(f2.x > -f2.width + 100 && f2.y >= 0, `escaped the window: ${f2.x},${f2.y}`);
+    const vw = await page.evaluate(() => [innerWidth, innerHeight]);
+    assert.ok(f2.x >= 0 && f2.y >= 0 && f2.x + f2.width <= vw[0] + 1 && f2.y + f2.height <= vw[1] + 1, `outside the window: ${JSON.stringify(f2)} in ${vw}`);
     await page.click('[data-testid="dock-left"]');
     await page.waitForSelector('[data-testid="panel-dock-left"]');
   });
