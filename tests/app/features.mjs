@@ -173,6 +173,23 @@ try {
     return JSON.stringify(live);
   });
 
+  await check('AI panel text: A+ in Settings enlarges the chat text (live preview)', async () => {
+    await page.click('[data-testid="settings-button"]');
+    for (let i = 0; i < 4; i++) await page.click('[data-testid="chat-font-up"]');
+    const shown = (await page.textContent('[data-testid="chat-font-value"]')).trim();
+    assert.equal(shown, '18 px');
+    await sleep(200);
+    const r = await page.evaluate(() => ({
+      v: getComputedStyle(document.documentElement).getPropertyValue('--chat-font').trim(),
+      input: parseFloat(getComputedStyle(document.querySelector('[data-testid="chat-font-preview"]')).fontSize),
+    }));
+    assert.equal(r.v, '18px');
+    assert.ok(Math.abs(r.input - 18) < 0.6 || Math.abs(r.input - 18 * 1.3) < 0.6, `input font ${r.input}px`);
+    await page.click('[data-testid="save-settings"]');
+    await sleep(400);
+    return `--chat-font ${r.v}, preview text ${r.input}px`;
+  });
+
   await check('status bar: readable font, size and contrast (light theme)', async () => {
     const s = await page.evaluate(() => {
       const el = document.querySelector('[data-testid="status-page"]');
@@ -257,10 +274,12 @@ try {
       accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim().toLowerCase(),
       scale: Number(getComputedStyle(document.querySelector('header')).zoom),
       status: document.querySelector('[data-testid="status-page"]')?.textContent,
+      chat: getComputedStyle(document.documentElement).getPropertyValue('--chat-font').trim(),
     }));
     assert.equal(r.theme, 'light');
     assert.equal(r.accent, '#5ee7c6');
     assert.equal(r.scale, 1.3);
+    assert.equal(r.chat, '18px');
     return JSON.stringify(r);
   });
 } finally {

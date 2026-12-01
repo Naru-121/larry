@@ -72,3 +72,23 @@ describe('statusLabel', () => {
     expect(statusLabel({ markdown: null, textState: 'failed' })).toBe('TEXT ERROR');
   });
 });
+
+describe('AI panel text size', () => {
+  it('keeps 11..22 px, rounds, and falls back to 14 for invalid values', async () => {
+    const { normalizeChatFont } = await import('../src/theme/scale');
+    expect(normalizeChatFont(18)).toBe(18);
+    expect(normalizeChatFont(17.6)).toBe(18);
+    expect(normalizeChatFont(5)).toBe(11);
+    expect(normalizeChatFont(40)).toBe(22);
+    expect(normalizeChatFont(0)).toBe(14);
+    expect(normalizeChatFont(Number.NaN)).toBe(14);
+  });
+
+  it('writes --chat-font in px on the root', async () => {
+    const { applyChatFont } = await import('../src/theme/scale');
+    const props: Record<string, string> = {};
+    const root = { style: { setProperty: (k: string, v: string) => { props[k] = v; } } } as unknown as HTMLElement;
+    expect(applyChatFont(root, 19)).toBe(19);
+    expect(props['--chat-font']).toBe('19px');
+  });
+});

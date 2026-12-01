@@ -4,7 +4,7 @@ import { aiModels, deleteCredential, getSettings, hasCredential, setCredential, 
 import { AI_SERVICE, getProvider, PRESETS, PROVIDERS } from '../ai/providers';
 import type { Settings } from '../types';
 import { applyTheme, normalizeAccent } from '../theme/theme';
-import { applyScale, normalizeScale, UI_SCALES } from '../theme/scale';
+import { applyChatFont, applyScale, CHAT_FONT_MAX, CHAT_FONT_MIN, normalizeChatFont, normalizeScale, UI_SCALES } from '../theme/scale';
 
 type Section = 'reading' | 'ai' | 'keys';
 
@@ -114,6 +114,14 @@ export const SettingsModal: React.FC = () => {
       applyScale(document.documentElement, s?.ui_scale ?? 1);
     };
   }, [open, draft?.ui_scale]);
+  useEffect(() => {
+    if (!open || !draft) return;
+    applyChatFont(document.documentElement, draft.panel_font_size);
+    return () => {
+      const s = useStore.getState().settings;
+      applyChatFont(document.documentElement, s?.panel_font_size ?? 14);
+    };
+  }, [open, draft?.panel_font_size]);
 
   if (!open || !draft) return null;
 
@@ -217,6 +225,21 @@ export const SettingsModal: React.FC = () => {
                     <div className="mt-2 text-[13px]" style={{ fontFamily: 'var(--ui-font)' }} data-testid="scale-preview">
                       The quick brown fox · Page 12 of 424
                     </div>
+                  </Group>
+                  <Group label="AI panel text" labelId="chat-font-label" hint="Size of the questions, answers and the box you type in. The interface size multiplies it.">
+                    {(() => {
+                      const px = normalizeChatFont(draft.panel_font_size);
+                      return (
+                        <div className="flex items-center gap-2" role="group" aria-labelledby="chat-font-label">
+                          <button type="button" className="retro-btn" aria-label="Smaller AI panel text" title="Smaller"
+                            disabled={px <= CHAT_FONT_MIN} onClick={() => patch({ panel_font_size: px - 1 })} data-testid="chat-font-down">A−</button>
+                          <span className="text-[13px] tabular-nums" style={{ minWidth: 44, textAlign: 'center' }} data-testid="chat-font-value">{px} px</span>
+                          <button type="button" className="retro-btn" aria-label="Larger AI panel text" title="Larger"
+                            disabled={px >= CHAT_FONT_MAX} onClick={() => patch({ panel_font_size: px + 1 })} data-testid="chat-font-up">A+</button>
+                          <span className="chat-text retro-dim ml-2 truncate" data-testid="chat-font-preview">Larry: the answer is on [p. 12].</span>
+                        </div>
+                      );
+                    })()}
                   </Group>
                   <Group label="Accent colour">
                     <div className="flex gap-2 items-center">

@@ -21,6 +21,24 @@ export function normalizeScale(v: number): number {
   return Math.min(UI_SCALE_MAX, Math.max(UI_SCALE_MIN, v));
 }
 
+/** AI panel text size in px (Settings → Appearance). Separate from the interface size, which multiplies it. */
+export const CHAT_FONT_MIN = 11;
+export const CHAT_FONT_MAX = 22;
+export const CHAT_FONT_DEFAULT = 14;
+
+/** Rounds and clamps a stored chat text size to [11, 22]; anything invalid becomes 14. */
+export function normalizeChatFont(v: number): number {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) return CHAT_FONT_DEFAULT;
+  return Math.min(CHAT_FONT_MAX, Math.max(CHAT_FONT_MIN, Math.round(v)));
+}
+
+/** Sets --chat-font (px) on the root element, normalized. Returns the value that was applied. */
+export function applyChatFont(root: HTMLElement, v: number): number {
+  const px = normalizeChatFont(v);
+  root.style.setProperty('--chat-font', `${px}px`);
+  return px;
+}
+
 /** Sets --ui-scale on the root element, normalized. Returns the value that was applied. */
 export function applyScale(root: HTMLElement, v: number): number {
   const s = normalizeScale(v);

@@ -133,8 +133,8 @@ export const AskPanel: React.FC = () => {
       <div ref={logRef} className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-1" data-testid="chat-log">
         {messages.length === 0 && !busy && <div className="retro-dim text-[12px] p-1">Ask anything about this document. Larry cites pages as clickable [p. N].</div>}
         {messages.map((m, i) => (
-          <div key={i} className={m.role === 'user' ? 'bevel-in p-2 text-[12.5px]' : 'p-2 text-[12.5px]'} style={{ background: m.role === 'user' ? 'var(--surface-sunk)' : 'transparent' }} data-testid={`chat-${m.role}`}>
-            <div className="font-pixel text-[15px] retro-dim mb-0.5">{m.role === 'user' ? 'YOU' : 'LARRY'}</div>
+          <div key={i} className={m.role === 'user' ? 'bevel-in p-2 chat-text' : 'p-2 chat-text'} style={{ background: m.role === 'user' ? 'var(--surface-sunk)' : 'transparent' }} data-testid={`chat-${m.role}`}>
+            <div className="font-pixel chat-who retro-dim mb-0.5">{m.role === 'user' ? 'YOU' : 'LARRY'}</div>
             {m.role === 'assistant'
               ? <>
                   {m.content && <AiMarkdown content={m.content} onCite={onCite} />}
@@ -144,8 +144,8 @@ export const AskPanel: React.FC = () => {
           </div>
         ))}
         {busy && (
-          <div className="p-2 text-[12.5px]" data-testid="chat-streaming">
-            <div className="font-pixel text-[15px] retro-dim mb-0.5">LARRY</div>
+          <div className="p-2 chat-text" data-testid="chat-streaming">
+            <div className="font-pixel chat-who retro-dim mb-0.5">LARRY</div>
             {busy.text ? <AiMarkdown content={busy.text} onCite={onCite} /> : <span className="font-pixel retro-accent caret">THINKING</span>}
           </div>
         )}
@@ -160,7 +160,7 @@ export const AskPanel: React.FC = () => {
         ))}
       </div>
       <div className="flex items-end gap-1 pt-2">
-        <textarea className="retro-input flex-1" style={{ height: 52, padding: 8, resize: 'none' }} placeholder="Ask about the document…  (Enter sends)"
+        <textarea className="retro-input flex-1 chat-text" style={{ height: 'calc(var(--chat-font, 14px) * 3 + 10px)', minHeight: 52, padding: 8, resize: 'none', lineHeight: 1.3 }} placeholder="Ask about the document…  (Enter sends)"
           value={input} onChange={(e) => setInput(e.target.value)} data-testid="chat-input"
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (input.trim()) submit(input); } }} />
         {busy && <button className="retro-btn" style={{ height: 52 }} onClick={() => useChatStore.getState().stop(hash)} data-testid="chat-stop">Stop</button>}

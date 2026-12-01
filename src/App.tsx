@@ -20,7 +20,7 @@ import { CheatSheet } from './components/CheatSheet';
 import { buildCommands } from './keys/commands';
 import { applyOverrides, createKeyHandler } from './keys/keymap';
 import { applyTheme } from './theme/theme';
-import { applyScale } from './theme/scale';
+import { applyChatFont, applyScale } from './theme/scale';
 import { usePanelLayout } from './lib/panelLayout';
 
 /** What a tab keeps and gets back when it is opened again (a session restore or a reopened tab). */
@@ -190,6 +190,7 @@ function App() {
     const theme = settings.ui_theme;
     applyTheme(document.documentElement, { accent, theme });
     applyScale(document.documentElement, settings.ui_scale);
+    applyChatFont(document.documentElement, settings.panel_font_size);
     // the side panel's stored size is in layout units of the window at this scale: re-fit it to the new size.
     // Runs here (not in PanelHost) because child effects run first, and the preview never touches the store.
     usePanelLayout.getState().reclamp();

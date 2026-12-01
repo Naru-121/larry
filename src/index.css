@@ -367,7 +367,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 *::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); }
 *::-webkit-scrollbar-corner { background: var(--scroll-track); }
 
-/* AI answers */
+/* AI answers. --chat-font is the "AI panel text" setting (set by applyChatFont; 14px until then). */
+.chat-text { font-size: var(--chat-font, 14px); line-height: 1.5; }
+.chat-who { font-size: calc(var(--chat-font, 14px) * 1.15); }
 .answer p { margin: 0 0 .55rem; } .answer p:last-child { margin-bottom: 0; }
 .answer ul { margin: 0 0 .55rem; padding-left: 1.1rem; list-style: disc; }
 .answer strong { color: var(--text); }
