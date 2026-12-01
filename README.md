@@ -1,151 +1,155 @@
-# Lumen
+# Larry
 
-**Lumen** is a dark-mode PDF reader for Windows, built for long study sessions with
-law, audit and company-secretarial textbooks and scanned notes.
+Larry is a fast, keyboard-first, old-school dark-mode PDF reader for Windows. Open a book and
+move with the keys. Click any word to see what it means: an offline WordNet dictionary picks
+the sense that fits the sentence around the word. An optional AI assistant can answer
+questions about the document, using your own API key. No OCR, no local AI, no accounts.
 
-- **Left:** the PDF. It opens at fit-width and is virtualised, so 400+ page books open in
-  about 1.4 s and stay under about 1 GB. The **Dark** mode keeps hue and uses a soft palette
-  (not pure black/white), photos keep their colours, and scanned pages (including colour
-  phone photos) also turn dark. **Sepia** is also available.
-- **Right:** **Words** lists the hard words on the page, with the WordNet meaning that fits
-  the context. **Ask** is an AI assistant that already has the document (Markdown + BM25
-  retrieval, clickable `[p. N]` citations). Also **Notes** (highlights and bookmarks) and
-  **Pages** (contents and thumbnails).
-- **Scanned PDFs** are OCR'd automatically and offline in the background, nearest page
-  first (two workers on 8+ core machines). The text becomes selectable and searchable and
-  is cached.
-- Everything except the AI works offline. AI providers: Ollama (local), any
-  OpenAI-compatible API (OmniRoute, Groq, OpenRouter, Gemini, LM Studio), Anthropic.
-  API keys live in Windows Credential Manager.
+## Keys
 
-## Tech stack
+Most keys do nothing until a PDF is open. `?` shows this list inside the app, and `Ctrl+K`
+searches every command by name. Each command's id is shown on hover in the palette.
 
-| Layer | Choice |
-|---|---|
-| Shell | Tauri 2 (Rust) + WebView2 |
-| Frontend | React 19 + TypeScript + Vite 8, Tailwind v4, Zustand |
-| PDF | pdfjs-dist 6 (worker), own virtualised viewer (`src/viewer/layout.ts`) |
-| OCR | tesseract.js 7, bundled `eng.traineddata`, 300 DPI |
-| Database | SQLite via `rusqlite` (bundled) |
-| Credentials | `keyring` crate with the `windows-native` backend |
-| AI transport | Rust `reqwest` (no CORS), streaming via Tauri events |
-| Tests | Vitest (unit), Playwright (mocked browser e2e), **real-app tests over CDP**, `cargo test` |
+| Action | Keys | id |
+|---|---|---|
+| **Larry** | | |
+| Command palette | Ctrl+K | `palette` |
+| Keyboard cheat sheet | ? | `help` |
+| Settings | Ctrl+, | `settings` |
+| Export as Markdown | Ctrl+E | `export.md` |
+| **Navigate** | | |
+| Next page | J, → | `page.next` |
+| Previous page | K, ← | `page.prev` |
+| Scroll down | ↓ | `scroll.down` |
+| Scroll up | ↑ | `scroll.up` |
+| Next screen | Space, PageDown | `screen.down` |
+| Previous screen | Shift+Space, PageUp | `screen.up` |
+| First page | G G, Home | `page.first` |
+| Last page | Shift+G, End | `page.last` |
+| Go to page | Ctrl+G, : | `page.goto` |
+| Back (where you jumped from) | Alt+← | `jump.back` |
+| Forward | Alt+→ | `jump.forward` |
+| **Find** | | |
+| Find in document | /, Ctrl+F | `find` |
+| Close find | Esc | `find.close` |
+| Next match | N, F3 | `find.next` |
+| Previous match | Shift+N, Shift+F3 | `find.prev` |
+| **View** | | |
+| Light → Dark → Sepia | D | `mode.cycle` |
+| Read mode (hide everything) | F | `read.mode` |
+| Leave read mode | Esc | `read.exit` |
+| Zoom in | Ctrl+=, + | `zoom.in` |
+| Zoom out | Ctrl+-, - | `zoom.out` |
+| Fit width | Ctrl+0, W | `zoom.fit` |
+| Two-page view | 2 | `view.double` |
+| Rotate 90° | R | `rotate` |
+| Side panel | Ctrl+B | `sidebar` |
+| Contents | T | `contents` |
+| Full screen | F11 | `fullscreen` |
+| **Tabs** | | |
+| Open PDF | Ctrl+O | `file.open` |
+| Close tab | Ctrl+W | `tab.close` |
+| Reopen closed tab | Ctrl+Shift+T | `tab.reopen` |
+| Next tab | Ctrl+Tab | `tab.next` |
+| Previous tab | Ctrl+Shift+Tab | `tab.prev` |
+| Go to tab 1–9 | Ctrl+1 … Ctrl+9 | `tab.n` |
+| Show file in Explorer | Ctrl+Shift+E | `tab.reveal` |
+| **AI** | | |
+| Ask Larry | A | `ask` |
+| Summarise this page | Shift+S | `ask.page` |
+| Explain the selected text | Shift+A | `ask.selection` |
 
-## Prerequisites
+Escape appears twice because it closes find and leaves read mode, depending on what is open.
+"Show file in Explorer" selects the open PDF in Windows Explorer.
 
-- Node.js LTS + npm
-- Rust (MSVC toolchain) and the Tauri CLI: `cargo install tauri-cli`
-- Visual Studio C++ Build Tools (MSVC linker; WiX is fetched by Tauri for the MSI)
-- WebView2 runtime (preinstalled on Windows 11)
-- Only for regenerating the large test PDFs: Python 3 with `pip install reportlab pymupdf pillow`
+## Remap keys
 
-## Build and run
+Open **Settings → Keys**. The box takes a JSON object that maps command ids to lists of keys:
 
-```powershell
+```json
+{"page.next": ["l"], "find": ["ctrl+f", "s"]}
+```
+
+Each listed command gets exactly those keys in place of its defaults, so the example above
+makes `L` the only next-page key. An empty list unbinds a command (`{"zoom.fit": []}`).
+Save refuses anything that is not a JSON object. Settings that are invalid when Larry loads
+them fall back to no overrides.
+
+## AI (optional)
+
+Open **Settings → AI**. The **Quick setup** buttons fill in the provider, base URL and model:
+
+- **Gemini** (free tier), the default
+- **Groq** (free tier)
+- **OpenRouter**
+- **OmniRoute (local)**, at `http://localhost:20128/v1`
+- **Anthropic**
+
+The provider is either *OpenAI-compatible* (anything with `/v1/chat/completions`) or
+*Anthropic* (the Messages API). Larry adds `/v1/chat/completions` or `/v1/messages` to the
+base URL unless it already ends in `/v1`. The model is free text.
+
+**Test connection** calls the provider's model list and reports `Connected · N models`. The
+model field then suggests those names. It uses the key typed in the box, or the stored one.
+
+The API key is stored in **Windows Credential Manager** under the service `larry-ai`, never
+in the database. There is one key slot per provider type, so the Gemini, Groq, OpenRouter
+and OmniRoute presets share a single key: change it when you switch between them. **Remove**
+deletes the stored key. **Context budget** sets how much of the book goes with each question
+(default 8192 tokens).
+
+To ask, press **A** for the Ask panel. **Shift+S** summarises the current page, and selecting
+text and pressing **Shift+A** explains that passage. Answers stream in. Citations written as
+`[p. N]` are links that jump to that page.
+
+## Where Larry keeps things
+
+The database is `larry.db`. Larry picks its folder in this order:
+
+1. **`LARRY_DATA_DIR`**, if set, is the folder used. The test harness sets this.
+2. **Portable mode:** if an empty `portable.txt` sits next to `larry.exe`, data goes to
+   `LarryData\` beside it.
+3. **Default:** `%APPDATA%\Larry\larry.db`.
+
+The database holds your settings and recent files, with the last page, zoom and dark mode of
+each. API keys are never in it. They stay in Credential Manager, even in portable mode.
+Test runs (with `LARRY_DATA_DIR` set) use the credential service `larry-ai-test`, so they
+never read or overwrite your real keys.
+
+## Build & test
+
+Prerequisites: Node.js LTS, Rust with the MSVC toolchain, `cargo install tauri-cli`, and the
+Visual Studio C++ Build Tools.
+
+```
 npm install
-
-npm run tauri dev          # the real desktop app with hot reload
-npm run dev                # browser-only build with a mocked Tauri backend (UI work)
-
-npm run build:app          # production frontend + release exe (no installer):
-                           #   src-tauri\target\release\app.exe
-npm run tauri build        # release exe + MSI:
-                           #   src-tauri\target\release\bundle\msi\Lumen_<version>_x64_en-US.msi
-
-src-tauri\target\release\app.exe "C:\path\to\book.pdf"   # open a PDF from the command line
+npm run tauri dev      # run the app in development mode
+npm test               # unit tests (vitest)
+npm run build:app      # release exe, needed by the real-app tests
+npm run test:app       # real-app tests; close Larry first
+npm run tauri build    # MSI in src-tauri\target\release\bundle\msi\
+npm run lint           # oxlint
 ```
 
-## Tests
+`npm run test:app` drives the release exe over WebView2 (CDP). It sets `LARRY_DATA_DIR` to a
+scratch folder, so it never touches your data. It checks that:
 
-```powershell
-npm test                   # Vitest unit tests (layout, reading modes, words, converter, BM25, ...)
-npx playwright test        # UI e2e in Chromium with the mocked backend (starts vite itself)
-cd src-tauri; cargo test   # Rust: file I/O, argv parsing, SQLite caches, keychain round trip
+- a PDF passed on the command line opens and page 1 is drawn;
+- clicking "epistemology" shows its definition;
+- dragging across text selects it and shows the selection bubble;
+- J, Ctrl+G, Alt+← and G G move between pages;
+- Ctrl+K runs a command, `?` opens the cheat sheet, and F hides the chrome;
+- Open shows the native file dialog;
+- a second PDF opens as a tab, and Ctrl+W and Ctrl+Shift+T close and reopen it;
+- the AI panel answers from a local fake OpenAI-compatible server, and a citation jumps to its page.
 
-# Real desktop app (release exe, real Rust/IPC/SQLite/WebView2). Build first: npm run build:app
-python scripts\gen_realistic_pdfs.py   # once: 424-p textbook, dense statute, 60-p scan, phone scan
-npm run test:realapp                   # smoke.mjs + gates.mjs + phonescan.mjs: the non-mocked
-                                       # e2e tests, the upgrade check and the performance gates
-node tests\realapp\measure.mjs <label> [textbook|legal|scanned|all] [dpr]   # perf + screenshots
-node tests\realapp\workflow.mjs <label> # side-panel timings + screenshots of every panel
-node tests\realapp\soak.mjs            # cover-to-cover read, reopen, OCR cache
-node tests\realapp\memory.mjs          # per-process memory during OCR
-```
+A 424-page performance gate runs only if `..\Lumen\test-pdfs\large\audit-textbook-450p.pdf`
+exists beside this project. Otherwise it is skipped.
 
-How the real-app tests work: `tests/realapp/lib.mjs` starts the exe with
-`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` and attaches Playwright
-with `connectOverCDP`. No tauri-driver or msedgedriver is needed. Notes:
-- **No Lumen may be running** (including an installed copy). The single-instance plugin would
-  swallow the test launch, so the harness refuses to start.
-- Test runs set `LUMEN_DATA_DIR` to a temp folder, so they use their own SQLite database and
-  a separate keychain service (`lumen-ai-test`) and never touch your reading history or API keys.
-- Native dialogs are found by Win32 class `#32770` and closed by the harness.
-- Results and screenshots go to `reports/` (git-ignored). The measured history is in `USABILITY_LOG.md`.
+## Credits
 
-`test-pdfs/` holds the small e2e fixtures. `test-pdfs/large/` (generated) and
-`test-pdfs/real/` (put your own PDFs here) are git-ignored.
-
-## Connecting an AI provider
-
-Open **Settings → AI** (or the **AI settings** button on the Ask tab). The Ask tab checks the
-provider as soon as it opens: a green dot means connected. Otherwise a card explains exactly
-what is missing (Ollama not running, model not pulled, key missing).
-
-- **Ollama (local, free):** install from ollama.com, run `ollama pull llama3.2`, keep Ollama
-  running. Provider *Ollama*, base URL `http://localhost:11434`, model `llama3.2`.
-- **OpenAI-compatible** (OmniRoute, Groq, OpenRouter, Gemini, LM Studio): provider
-  *OpenAI-compatible*, base URL e.g. `http://localhost:20128/v1` (OmniRoute) or
-  `https://openrouter.ai/api/v1`, model name, then paste the key and press **Save** next to it.
-  **Test connection** lists the models the key can use.
-- **Anthropic:** provider *Anthropic*, store your `sk-ant-…` key, pick a model.
-
-Keys are stored in Windows Credential Manager (service `lumen-ai`), never in the database.
-
-## Keyboard
-
-| Key | Action |
-|---|---|
-| Ctrl+O / Ctrl+W | open / close document |
-| Ctrl+F, F3 / Shift+F3 | search, next / previous hit |
-| ↓ ↑ | scroll a little |
-| Space, PageDown / Shift+Space, PageUp | next / previous screen |
-| → ← or J K | next / previous page |
-| Home / End | first / last page |
-| Ctrl+= / Ctrl+- / Ctrl+wheel | zoom in / out |
-| Ctrl+0 | fit width |
-| Ctrl+B | side panel |
-| F11 | fullscreen |
-| double-click a word | definition popup |
-
-## Project layout
-
-```
-src/components/      Viewer, PageView, side-panel tabs, settings
-src/viewer/          layout (virtualisation math), readingModes (dark/sepia pixels),
-                     renderQueue, search, textMarks
-src/lib/             pdfjs wrapper, OCR, Tauri facade + browser mock, store
-src/words/           hard-word scoring (derivation-aware), WordNet lookup (Lesk senses)
-src/ai/, src/pdf2md/ assistant context/BM25/providers, PDF -> Markdown
-src-tauri/           Rust commands, SQLite, capabilities, tauri.conf.json
-tests/*.test.ts      Vitest     tests/e2e/   Playwright (mocked)     tests/realapp/   real app
-scripts/             gen_realistic_pdfs.py (large PDFs), gen-test-pdfs.mjs (small fixtures)
-```
-
-## How it works: interactive explainer
-
-`explainer/` holds a 3D teardown of the reading engine. It imports the app's own
-`src/viewer/layout.ts` and `readingModes.ts`, so every window, offset and dark-mode pixel on
-screen is the shipped code. Build it with the `teardown` skill kit:
-`node <teardown>/sims/build.mjs ./explainer/lumen-live ./explainer/lumen-film`. The output goes to
-`teardown-out/dist/` (git-ignored).
-
-## Status
-
-- `PROGRESS.md`: feature status, each item tied to the test that proves it.
-- `KNOWN_ISSUES.md`: what is still weak or unverified.
-- `USABILITY_LOG.md`: what was tested, found, changed and measured.
-- `FINAL_REPORT.md`: summary of the latest round of work.
-
-## License
-
-MIT
+- Built from the viewer of the Lumen reader.
+- Dictionary: WordNet 3.1, Princeton University, under the WordNet licence.
+- PDF rendering: pdf.js (`pdfjs-dist`).
+- Pixel font: VT323, under the SIL Open Font License.
+- Cat icon: an original drawing, `assets/larry.svg`.
