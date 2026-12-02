@@ -44,3 +44,13 @@ test-pdfs/real/
 
 # teardown explainer builds/renders
 teardown-out/
+
+# Android build outputs
+build/
+.gradle/
+app/build/
+*.keystore
+*.jks
+.env
+release/
+setup-logs/
