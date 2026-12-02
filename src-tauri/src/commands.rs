@@ -1,6 +1,8 @@
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 use serde::{Deserialize, Serialize};
 use sha2::{Sha256, Digest};
 use tauri::State;
@@ -61,26 +63,65 @@ pub fn initial_file() -> Option<String> {
   pdf_arg_from(&args).or_else(|| std::env::var("LARRY_INITIAL_FILE").ok())
 }
 
-/// Select the file in Windows Explorer. The path is passed as one argument
-/// (`/select,<path>`), which is the form Explorer parses correctly even with spaces.
+/// Reveal the file in the system file manager, highlighting it when possible.
+/// Windows: Explorer `/select,<path>`. Linux: D-Bus FileManager1.ShowItems, falling back to xdg-open on the folder.
 #[tauri::command]
 pub fn reveal_in_explorer(path: String) -> Result<(), String> {
+  let real = PathBuf::from(&path);
+  if !real.exists() {
+    return Err(format!("file not found: {}", path));
+  }
   #[cfg(windows)]
   {
-    if !Path::new(&path).exists() {
-      return Err(format!("file not found: {}", path));
-    }
     std::process::Command::new("explorer.exe")
       .arg(format!("/select,{}", path))
       .spawn()
       .map(|_| ())
       .map_err(|e| e.to_string())
   }
-  #[cfg(not(windows))]
+  #[cfg(target_os = "linux")]
   {
-    let _ = path;
+    reveal_in_file_manager_linux(&real)
+  }
+  #[cfg(not(any(windows, target_os = "linux")))]
+  {
+    let _ = real;
     Err("not supported".into())
   }
+}
+
+/// On Linux: ask the session's file manager to show (and highlight) the file via
+/// D-Bus FileManager1.ShowItems; if no file manager implements that interface,
+/// fall back to opening the containing folder with xdg-open.
+fn reveal_in_file_manager_linux(path: &Path) -> Result<(), String> {
+  let dir = path.parent().unwrap_or(path);
+  // Normalize backslashes for URI construction.
+  let dir_str = dir.to_string_lossy().replace('\\', "/");
+  let uri = format!("file://{}", dir_str);
+
+  // D-Bus FileManager1.ShowItems(array of URIs, startup-id)
+  let dbus = std::process::Command::new("dbus-send")
+    .arg("--session")
+    .arg("--dest=org.freedesktop.FileManager1")
+    .arg("--type=method_call")
+    .arg("/org/freedesktop/FileManager1")
+    .arg("org.freedesktop.FileManager1.ShowItems")
+    .arg(format!("array:string:\"{}\"", uri))
+    .arg("string:\"\"")
+    .output();
+
+  if let Ok(out) = dbus
+    && out.status.success()
+  {
+    return Ok(());
+  }
+
+  // Fallback: open the containing folder.
+  std::process::Command::new("xdg-open")
+    .arg(dir)
+    .spawn()
+    .map(|_| ())
+    .map_err(|e| format!("could not open file manager: {}", e))
 }
 
 /// The only files Larry will read: an existing regular file with a `.pdf` extension.
@@ -333,26 +374,61 @@ pub fn keyring_service(service: &str) -> String {
   }
 }
 
-/// Reads a stored secret. Not a command: the secret stays in Rust. The frontend asks
-/// `has_credential` instead, and Rust reads the key itself when it makes a request.
+/// Session-only credential store used on Linux when no Secret Service daemon
+/// (gnome-keyring/KWallet) is running. Keys live only in memory for the
+/// current session and are never written to disk — Larry must never crash
+/// because there is no keyring, and must never store a key in plain text.
+static SESSION_CREDENTIALS: LazyLock<Mutex<HashMap<(String, String), String>>> =
+  LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Store a credential in the session-only store (Linux no-daemon fallback).
+fn store_session_credential(service: &str, username: &str, password: &str) -> Result<(), String> {
+  SESSION_CREDENTIALS.lock().map(|mut m| {
+    m.insert((service.to_string(), username.to_string()), password.to_string());
+  }).map_err(|e| e.to_string())
+}
+
+/// Remove a credential from the session-only store.
+fn remove_session_credential(service: &str, username: &str) -> Result<(), String> {
+  SESSION_CREDENTIALS.lock().map(|mut m| {
+    m.remove(&(service.to_string(), username.to_string()));
+  }).map_err(|e| e.to_string())
+}
+
 fn read_credential(service: &str, username: &str) -> Result<Option<String>, String> {
   let entry = keyring::Entry::new(&keyring_service(service), username).map_err(|e| e.to_string())?;
   match entry.get_password() {
     Ok(p) => Ok(Some(p)),
-    Err(keyring::Error::NoEntry) => Ok(None),
+    Err(keyring::Error::NoEntry) => {
+      // Linux no-daemon fallback: check the session-only store so a key typed
+      // during this session is kept in memory (never written to disk).
+      let guard = SESSION_CREDENTIALS.lock().map_err(|e| e.to_string())?;
+      Ok(guard.get(&(service.to_string(), username.to_string())).cloned())
+    }
     Err(e) => Err(e.to_string()),
   }
 }
 
 fn store_credential(service: &str, username: &str, password: &str) -> Result<(), String> {
   let entry = keyring::Entry::new(&keyring_service(service), username).map_err(|e| e.to_string())?;
-  entry.set_password(password).map_err(|e| e.to_string())
+  match entry.set_password(password) {
+    Ok(()) => Ok(()),
+    Err(e) => {
+      // Keyring backend unavailable (e.g. no Secret Service daemon on Linux):
+      // keep the key in memory for this session only, never on disk.
+      eprintln!("keyring unavailable, storing key for this session only: {e}");
+      store_session_credential(service, username, password)
+    }
+  }
 }
 
 fn remove_credential(service: &str, username: &str) -> Result<(), String> {
   let entry = keyring::Entry::new(&keyring_service(service), username).map_err(|e| e.to_string())?;
   match entry.delete_credential() {
-    Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+    Ok(()) | Err(keyring::Error::NoEntry) => {
+      let _ = remove_session_credential(service, username);
+      Ok(())
+    }
     Err(e) => Err(e.to_string()),
   }
 }
@@ -384,6 +460,14 @@ pub fn set_credential(service: String, username: String, password: String) -> Re
 pub fn delete_credential(service: String, username: String) -> Result<(), String> {
   check_ai_entry(&service, &username)?;
   remove_credential(&service, &username)
+}
+
+/// Whether a keyring backend (Secret Service / Keychain / Credential Manager)
+/// is available on this system. When false, Larry keeps keys in memory only.
+#[tauri::command]
+pub fn keyring_available() -> Result<bool, String> {
+  let entry = keyring::Entry::new("larry-availability-probe", "probe").map_err(|e| e.to_string())?;
+  Ok(entry.get_password().is_ok())
 }
 
 // ---------- AI ----------

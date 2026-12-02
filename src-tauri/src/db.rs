@@ -12,8 +12,8 @@ impl Clone for Db {
 
 /// Pick the database file. Precedence:
 /// 1. `LARRY_DATA_DIR` (test harnesses point this at a scratch folder),
-/// 2. portable mode: a `portable.txt` next to the exe puts data in `<exe dir>\LarryData`,
-/// 3. the per-user data dir (`%APPDATA%\Larry` on Windows).
+/// 2. portable mode: a `portable.txt` next to the exe puts data in `<exe dir>/LarryData`,
+/// 3. the per-user data dir (`%APPDATA%\Larry` on Windows, `$XDG_DATA_HOME/larry` on Linux).
 pub fn data_db_path(env_override: Option<String>, exe_dir: Option<PathBuf>, data_dir: Option<PathBuf>) -> Option<PathBuf> {
   if let Some(custom) = env_override.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
     return Some(PathBuf::from(custom).join("larry.db"));

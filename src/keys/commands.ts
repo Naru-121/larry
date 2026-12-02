@@ -5,6 +5,7 @@ import type { Command } from './types';
 import { useStore } from '../lib/store';
 import { viewer } from '../viewer/controller';
 import { toggleFullscreen } from '../lib/tauri';
+import { isLinux } from '../types';
 
 export interface AppActions {
   openFile: () => void;
@@ -99,7 +100,7 @@ export function buildCommands(a: AppActions): Command[] {
     ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ id: `tab.${n}`, label: `Tab ${n}`, group: 'Tabs', keys: [`ctrl+${n}`], run: tabN(n), hidden: true, when: () => st().files.length >= n })),
     { id: 'tab.moveLeft', label: 'Move tab left', group: 'Tabs', keys: ['ctrl+shift+pageup'], run: () => moveTab(-1), when: doc },
     { id: 'tab.moveRight', label: 'Move tab right', group: 'Tabs', keys: ['ctrl+shift+pagedown'], run: () => moveTab(1), when: doc },
-    { id: 'tab.reveal', label: 'Show file in Explorer', group: 'Tabs', keys: ['ctrl+shift+e'], run: a.revealActive, when: doc },
+    { id: 'tab.reveal', label: isLinux() ? 'Show file in Files' : 'Show file in Explorer', group: 'Tabs', keys: ['ctrl+shift+e'], run: a.revealActive, when: doc },
 
     // ---- AI ----
     { id: 'ask', label: 'Ask Larry (AI)', group: 'AI', keys: ['a'], run: () => st().setSidebarTab('ask'), when: doc },

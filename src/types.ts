@@ -107,3 +107,6 @@ export interface SearchHit {
   /** Index of the match within its page, used to mark the active hit. */
   localIndex: number;
 }
+
+/** True on Linux builds. Used for platform-specific UI labels and behavior. */
+export const isLinux = () => typeof navigator !== 'undefined' && /Linux/.test(navigator.platform);

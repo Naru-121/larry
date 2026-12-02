@@ -57,6 +57,8 @@ export const hasCredential = (service: string, username: string) => invoke<boole
 export const setCredential = (service: string, username: string, password: string) => invoke<void>('set_credential', { service, username, password });
 export const deleteCredential = (service: string, username: string) => invoke<void>('delete_credential', { service, username });
 
+export const keyringAvailable = () => invoke<boolean>('keyring_available');
+
 export async function aiChatStream(req: AIChatRequest, onToken: (token: string) => void, requestId?: string): Promise<string> {
   const { listen } = await import('@tauri-apps/api/event');
   const id = requestId ?? globalThis.crypto?.randomUUID?.() ?? String(Date.now());

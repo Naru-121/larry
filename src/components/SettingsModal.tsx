@@ -273,7 +273,7 @@ export const SettingsModal: React.FC = () => {
                     <input className="retro-input" list="larry-models" value={draft.ai_model} onChange={(e) => patch({ ai_model: e.target.value })} data-testid="setting-model" />
                     <datalist id="larry-models">{models.map((m) => <option key={m} value={m} />)}</datalist>
                   </Field>
-                  <Field label={`API key ${hasKey ? '· stored' : ''}`} hint="Stored in Windows Credential Manager, never in Larry's database.">
+                  <Field label={`API key ${hasKey ? '· stored' : ''}`} hint="Stored in your system keyring (Secret Service / gnome-keyring / KWallet), never in Larry's database.">
                     <div className="flex gap-2">
                       <input className="retro-input" type="password" placeholder={hasKey ? '•••••••• (leave empty to keep)' : 'paste your key'} value={key} onChange={(e) => setKey(e.target.value)} data-testid="setting-api-key" />
                       {hasKey && <button className="retro-btn" onClick={() => void removeKey()}>Remove</button>}

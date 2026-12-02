@@ -47,6 +47,7 @@ pub fn run() {
       commands::has_credential,
       commands::set_credential,
       commands::delete_credential,
+      commands::keyring_available,
       commands::ai_chat_stream,
       commands::ai_cancel,
       commands::ai_models,

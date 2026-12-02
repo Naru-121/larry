@@ -123,7 +123,7 @@ export const AskPanel: React.FC = () => {
           <div className="retro-titlebar">{health.state === 'nokey' ? 'API KEY NEEDED' : 'NO CONNECTION'}</div>
           <div className="p-2.5 text-[12px] leading-snug">
             {health.state === 'nokey'
-              ? <>Larry thinks with a cloud model of your choice. Add an API key in <b>Settings → AI</b> (Gemini and Groq have free tiers). Keys live in Windows Credential Manager.</>
+              ? <>Larry thinks with a cloud model of your choice. Add an API key in <b>Settings → AI</b> (Gemini and Groq have free tiers). Keys live in your system keyring (Secret Service / gnome-keyring / KWallet).</>
               : <span className="break-words">{baseUrl}: {health.detail}</span>}
             <div className="mt-2"><button className="retro-btn retro-btn-accent" onClick={goSettings}>Open AI settings</button></div>
           </div>

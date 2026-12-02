@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useStore } from '../lib/store';
 import { revealInExplorer } from '../lib/tauri';
 import { uiScale } from '../lib/panelLayout';
+import { isLinux } from '../types';
 import { Overlay, clampInWindow } from './Overlay';
 
 /** Pointer travel (px) before a press becomes a drag. */
@@ -210,7 +211,7 @@ export const FileTabs: React.FC<{ onReopen: () => void }> = ({ onReopen }) => {
               {menuItem('Close others', '', () => useStore.getState().closeOthers(menuFile.id), files.length < 2)}
               {menuItem('Close to the right', '', () => useStore.getState().closeToRight(menuFile.id), menuIndex >= files.length - 1)}
               {menuItem('Reopen closed tab', 'Ctrl+Shift+T', onReopen, !closed.length)}
-              {menuItem('Show in Explorer', 'Ctrl+Shift+E', () => revealInExplorer(menuFile.path).catch(() => {}))}
+              {menuItem(isLinux() ? 'Show in Files' : 'Show in Explorer', 'Ctrl+Shift+E', () => revealInExplorer(menuFile.path).catch(() => {}))}
             </div>
           </div>
         </Overlay>
