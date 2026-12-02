@@ -148,7 +148,7 @@ exists beside this project. Otherwise it is skipped.
 
 ## Credits
 
-- Built from the viewer of the Lumen reader.
+
 - Dictionary: WordNet 3.1, Princeton University, under the WordNet licence.
 - PDF rendering: pdf.js (`pdfjs-dist`).
 - Pixel font: VT323, under the SIL Open Font License.
