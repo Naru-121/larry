@@ -1,6 +1,6 @@
 # Larry
 
-Larry is a fast, keyboard-first, old-school dark-mode PDF reader for Windows. Open a book and
+Larry is a fast, keyboard-first, old-school dark-mode PDF reader for Windows and Linux. Open a book and
 move with the keys. Click any word to see what it means: an offline WordNet dictionary picks
 the sense that fits the sentence around the word. An optional AI assistant can answer
 questions about the document, using your own API key. No OCR, no local AI, no accounts.
@@ -53,7 +53,7 @@ searches every command by name. Each command's id is shown on hover in the palet
 | Next tab | Ctrl+Tab | `tab.next` |
 | Previous tab | Ctrl+Shift+Tab | `tab.prev` |
 | Go to tab 1–9 | Ctrl+1 … Ctrl+9 | `tab.n` |
-| Show file in Explorer | Ctrl+Shift+E | `tab.reveal` |
+| Show file in Explorer / Files | Ctrl+Shift+E | `tab.reveal` |
 | **AI** | | |
 | Ask Larry | A | `ask` |
 | Summarise this page | Shift+S | `ask.page` |
@@ -107,12 +107,12 @@ text and pressing **Shift+A** explains that passage. Answers stream in. Citation
 The database is `larry.db`. Larry picks its folder in this order:
 
 1. **`LARRY_DATA_DIR`**, if set, is the folder used. The test harness sets this.
-2. **Portable mode:** if an empty `portable.txt` sits next to `larry.exe`, data goes to
-   `LarryData\` beside it.
-3. **Default:** `%APPDATA%\Larry\larry.db`.
+2. **Portable mode:** if an empty `portable.txt` sits next to `larry.exe` (Windows) / `larry` (Linux), data goes to `LarryData\` beside it.
+3. **Default:** `%APPDATA%\Larry\larry.db` on Windows; `$XDG_DATA_HOME/larry/larry.db` on Linux (`~/.local/share/larry/larry.db`).
 
 The database holds your settings and recent files, with the last page, zoom and dark mode of
-each. API keys are never in it. They stay in Credential Manager, even in portable mode.
+each. API keys are never in it. They stay in the system keyring (Windows Credential Manager on
+Windows; Secret Service / gnome-keyring / KWallet on Linux), even in portable mode.
 Test runs (with `LARRY_DATA_DIR` set) use the credential service `larry-ai-test`, so they
 never read or overwrite your real keys.
 
@@ -145,6 +145,44 @@ scratch folder, so it never touches your data. It checks that:
 
 A 424-page performance gate runs only if `..\Lumen\test-pdfs\large\audit-textbook-450p.pdf`
 exists beside this project. Otherwise it is skipped.
+
+## Linux
+
+Larry is built and distributed for Ubuntu/Debian/Mint, Fedora, and as an AppImage. Packages
+are in `assets/packages/linux/` with `SHA256SUMS`.
+
+| Package | File |
+|---|---|
+| Debian / Ubuntu / Mint | `Larry_0.3.0_amd64.deb` |
+| Fedora / RHEL | `Larry-0.3.0-1.x86_64.rpm` |
+| Universal Linux | `Larry_0.3.0_amd64.AppImage` |
+
+Install:
+
+```
+# Ubuntu/Debian
+sudo dpkg -i Larry_0.3.0_amd64.deb   # then: sudo apt-get install -f
+
+# Fedora
+sudo rpm -i --nosignature Larry-0.3.0-1.x86_64.rpm
+
+# AppImage (run anywhere)
+chmod +x Larry_0.3.0_amd64.AppImage
+./Larry_0.3.0_amd64.AppImage
+```
+
+The `.deb` depends on `libwebkit2gtk-4.1-0`, `libsecret-1-0`, `gnome-keyring`, and `xdg-utils`.
+API keys are stored in the system keyring via Secret Service (gnome-keyring / KWallet); if no
+keyring daemon is running, keys are kept in memory for the session only and never written to
+disk.
+
+Build from source on Linux:
+
+```
+npm ci            # install Node dependencies inside the distro
+npm run build     # frontend
+cargo tauri build # deb + rpm + appimage (+ msi on Windows)
+```
 
 ## Credits
 
