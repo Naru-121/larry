@@ -5,6 +5,92 @@ move with the keys. Click any word to see what it means: an offline WordNet dict
 the sense that fits the sentence around the word. An optional AI assistant can answer
 questions about the document, using your own API key. No OCR, no local AI, no accounts.
 
+## Download & install
+
+All downloads are free and live in [`assets/packages/`](assets/packages/). Pick your system:
+
+| System | File | Size |
+|---|---|---|
+| Windows 10/11 (installer, recommended) | [Larry_0.3.0_x64_en-US.msi](https://github.com/kssanu094-hue/larry/raw/main/assets/packages/Larry_0.3.0_x64_en-US.msi) | 9.4 MB |
+| Windows 10/11 (portable, no install) | [Larry_0.3.0_x64_portable.exe](https://github.com/kssanu094-hue/larry/raw/main/assets/packages/Larry_0.3.0_x64_portable.exe) | 17 MB |
+| Linux Mint / Ubuntu / Debian | [Larry_0.3.0_amd64.deb](https://github.com/kssanu094-hue/larry/raw/main/assets/packages/linux/Larry_0.3.0_amd64.deb) | 10 MB |
+| Fedora | [Larry-0.3.0-1.x86_64.rpm](https://github.com/kssanu094-hue/larry/raw/main/assets/packages/linux/Larry-0.3.0-1.x86_64.rpm) | 10 MB |
+
+All builds are 64-bit (x86_64) only.
+
+### Windows
+
+1. Download the `.msi` and double-click it.
+2. Windows SmartScreen may say "Windows protected your PC", because the file isn't code-signed. Click **More info → Run anyway**.
+3. Open Larry from the Start menu, or right-click a PDF → **Open with → Larry**.
+
+Portable version: put `Larry_0.3.0_x64_portable.exe` in any folder and run it. Create an empty
+`portable.txt` next to it to keep your settings in that folder too. Larry needs Microsoft Edge
+WebView2, which comes with Windows 10/11.
+
+### Linux Mint / Ubuntu / Debian
+
+```bash
+cd ~/Downloads
+wget https://github.com/kssanu094-hue/larry/raw/main/assets/packages/linux/Larry_0.3.0_amd64.deb
+sudo apt install ./Larry_0.3.0_amd64.deb
+larry
+```
+
+`apt` installs the dependencies (WebKitGTK 4.1, libsecret, gnome-keyring, xdg-utils) for you.
+Needs Mint 22 / Ubuntu 24.04 / Debian 12 or newer.
+
+### Fedora
+
+```bash
+cd ~/Downloads
+wget https://github.com/kssanu094-hue/larry/raw/main/assets/packages/linux/Larry-0.3.0-1.x86_64.rpm
+sudo dnf install ./Larry-0.3.0-1.x86_64.rpm
+larry
+```
+
+The package isn't GPG-signed. If `dnf` refuses it, add `--nogpgcheck`.
+
+### Check your download (optional)
+
+Compare the file's fingerprint with the published one:
+
+```bash
+wget https://github.com/kssanu094-hue/larry/raw/main/assets/packages/linux/SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS     # Linux: should print "OK"
+```
+
+On Windows (PowerShell): `Get-FileHash .\Larry_0.3.0_x64_en-US.msi`. Compare it with the
+SHA-256 in [`assets/packages/README.md`](assets/packages/README.md).
+
+### Make Larry your default PDF viewer (Linux)
+
+```bash
+xdg-mime default Larry.desktop application/pdf
+```
+
+### Saving your AI key on Linux (i3 and other minimal setups)
+
+Larry keeps your AI key in the system keyring (GNOME Keyring or KWallet). Full desktops
+(Cinnamon, GNOME, KDE) already run one. On **i3**, start GNOME Keyring yourself by adding this
+line to `~/.config/i3/config`, then log out and back in:
+
+```
+exec --no-startup-id gnome-keyring-daemon --start --components=secrets
+```
+
+Without a keyring, Larry still works: it keeps the key for the current session only and never
+writes it to disk.
+
+### Uninstall
+
+- Windows: **Settings → Apps → Larry → Uninstall**
+- Mint / Ubuntu / Debian: `sudo apt remove larry`
+- Fedora: `sudo dnf remove larry`
+
+Your settings stay in `%APPDATA%\Larry` (Windows) or `~/.local/share/larry` (Linux). Delete
+that folder to remove them too.
+
 ## Keys
 
 Most keys do nothing until a PDF is open. `?` shows this list inside the app, and `Ctrl+K`
@@ -148,40 +234,19 @@ exists beside this project. Otherwise it is skipped.
 
 ## Linux
 
-Larry is built and distributed for Ubuntu/Debian/Mint, Fedora, and as an AppImage. Packages
-are in `assets/packages/linux/` with `SHA256SUMS`.
+Linux packages are built from this repository with Tauri's `deb` and `rpm` bundlers (scripts in
+`scripts/linux/`). Install instructions are under [Download & install](#download--install).
 
-| Package | File |
-|---|---|
-| Debian / Ubuntu / Mint | `Larry_0.3.0_amd64.deb` |
-| Fedora / RHEL | `Larry-0.3.0-1.x86_64.rpm` |
-| Universal Linux | `Larry_0.3.0_amd64.AppImage` |
+**Testing status:** both packages were built in WSL 2 (Ubuntu 24.04). They install, the binary
+starts, and the system keyring works. The full graphical app has not yet been tested on a real
+Mint or Fedora desktop. Please report anything that misbehaves.
 
-Install:
+Build from source on Linux (needs the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/#linux)):
 
 ```
-# Ubuntu/Debian
-sudo dpkg -i Larry_0.3.0_amd64.deb   # then: sudo apt-get install -f
-
-# Fedora
-sudo rpm -i --nosignature Larry-0.3.0-1.x86_64.rpm
-
-# AppImage (run anywhere)
-chmod +x Larry_0.3.0_amd64.AppImage
-./Larry_0.3.0_amd64.AppImage
-```
-
-The `.deb` depends on `libwebkit2gtk-4.1-0`, `libsecret-1-0`, `gnome-keyring`, and `xdg-utils`.
-API keys are stored in the system keyring via Secret Service (gnome-keyring / KWallet); if no
-keyring daemon is running, keys are kept in memory for the session only and never written to
-disk.
-
-Build from source on Linux:
-
-```
-npm ci            # install Node dependencies inside the distro
+npm ci            # install Node dependencies
 npm run build     # frontend
-cargo tauri build # deb + rpm + appimage (+ msi on Windows)
+cargo tauri build # deb + rpm (+ msi on Windows)
 ```
 
 ## Credits

@@ -106,7 +106,7 @@ launches and initialises the Secret Service keyring successfully.
 
 - `assets/packages/linux/Larry_0.3.0_amd64.deb` (10.15 MiB)
 - `assets/packages/linux/Larry-0.3.0-1.x86_64.rpm` (10.16 MiB)
-- `assets/packages/linux/Larry_0.3.0_amd64.AppImage` (84.92 MiB)
+- `Larry_0.3.0_amd64.AppImage` (84.92 MiB): built, but not uploaded to GitHub because of its size
 - `assets/packages/linux/SHA256SUMS`
 - `README.md` Linux section added
 - `LINUX_PROGRESS.md`, `LINUX_REPORT.md` (this file)
